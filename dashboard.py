@@ -832,9 +832,44 @@ TEMPLATE = """
   [data-theme="dark"] .pace-card[data-level="stale"], [data-theme="dark"] .pace-card[data-level="loading"] {
     --lv-bar: #6b7280; --lv-bg: #2a2a3e; --lv-fg: #b8b8c4; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
-  .card.forecast .value { font-variant-numeric: tabular-nums; }
-  .forecast-tag { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--detail-btn-bg); color: var(--text-muted); margin-left: 4px; vertical-align: middle; }
-  .forecast-note { font-size: 11px; color: var(--text-faint); margin-top: 6px; line-height: 1.5; }
+  .card.forecast { flex: 0 1 260px; min-width: 240px; max-width: 280px; }
+  .card.forecast {
+    --fc-bg: #f5f2ff; --fc-border: #b3a5ee; --fc-text: #5a43b8; --fc-sub: #6b6590;
+    --fc-fill: #7b66d9; --fc-hatch: #8f7de0; --fc-track: rgba(123,102,217,0.12);
+    background: var(--fc-bg); border: 1.5px dashed var(--fc-border); box-shadow: none; }
+  [data-theme="dark"] .card.forecast {
+    --fc-bg: rgba(139,120,255,0.12); --fc-border: rgba(167,150,255,0.5); --fc-text: #c9bfff; --fc-sub: #a9a3cf;
+    --fc-fill: #8f7de8; --fc-hatch: #a99bff; --fc-track: rgba(167,150,255,0.16); }
+  .card.forecast .label { color: var(--fc-sub); }
+  .card.forecast .value { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--fc-text); }
+  .card.forecast .count { color: var(--fc-sub); }
+  .forecast-tag { font-size: 11px; font-weight: 700; padding: 0 8px; border-radius: 999px; border: 1px dashed var(--fc-border); color: var(--fc-text); margin-left: 4px; vertical-align: middle; }
+  .fc-bar { display: flex; height: 10px; margin-top: 8px; border-radius: 3px; overflow: hidden; background: var(--fc-track); }
+  .fc-done { height: 100%; background: var(--fc-fill); }
+  .fc-exp { height: 100%; box-sizing: border-box; border: 1px dashed var(--fc-border); border-left: 0;
+    background: repeating-linear-gradient(45deg, var(--fc-hatch) 0, var(--fc-hatch) 2px, transparent 2px, transparent 6px); }
+  .fc-marker { position: relative; height: 12px; margin-top: 4px; }
+  .fc-marker .fc-line { position: absolute; top: 5px; height: 2px; background: var(--fc-text); }
+  .fc-marker .fc-tick { position: absolute; top: 1px; width: 2px; height: 10px; background: var(--fc-text); }
+  .fc-marker .fc-dot { position: absolute; top: 2px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--fc-text); }
+  .fc-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; font-size: 11px; color: var(--fc-sub); }
+  .fc-legend span.fc-item { display: inline-flex; align-items: center; gap: 5px; }
+  .fc-swatch { width: 10px; height: 10px; border-radius: 2px; box-sizing: border-box; }
+  .fc-swatch.done { background: var(--fc-fill); }
+  .fc-swatch.exp { border: 1px dashed var(--fc-border);
+    background: repeating-linear-gradient(45deg, var(--fc-hatch) 0, var(--fc-hatch) 2px, transparent 2px, transparent 4px); }
+  .fc-rangetext { font-size: 12px; color: var(--fc-text); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .card.forecast[data-state="early"] .fc-meter, .card.forecast[data-state="unknown"] .fc-meter,
+  .card.forecast[data-state="loading"] .fc-meter { display: none; }
+  .card.forecast[data-state="ok"] #forecastRange { display: none; }
+  .card.forecast .compare-badge, .card.forecast .compare-badge.week { background: rgba(123,102,217,0.08); }
+  [data-theme="dark"] .card.forecast .compare-badge, [data-theme="dark"] .card.forecast .compare-badge.week { background: rgba(167,150,255,0.12); }
+  .card.forecast .compare-badge.up, .card.forecast .compare-badge.week.up { color: #2f7a55; }
+  .card.forecast .compare-badge.down, .card.forecast .compare-badge.week.down { color: #b0364a; }
+  [data-theme="dark"] .card.forecast .compare-badge.up, [data-theme="dark"] .card.forecast .compare-badge.week.up { color: #7fdca6; }
+  [data-theme="dark"] .card.forecast .compare-badge.down, [data-theme="dark"] .card.forecast .compare-badge.week.down { color: #ff9aa6; }
+  .forecast-note { font-size: 11px; color: var(--fc-sub); margin-top: 6px; line-height: 1.5; }
+  .forecast-note div { margin-top: 2px; }
   .inflow-table th, .inflow-table td { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .inflow-table th:not(:first-child), .inflow-table td:not(:first-child) { text-align: right; }
   .inflow-table td:first-child { white-space: normal; word-break: break-all; }
@@ -953,6 +988,7 @@ TEMPLATE = """
     .top-tab-bar { margin: -12px -12px 16px -12px; }
     .cards { gap: 10px; margin-bottom: 20px; }
     .card { min-width: 0; flex: 1 1 calc(50% - 5px); padding: 14px 16px; }
+    .card.forecast { flex: 1 1 100%; max-width: none; }
     .card .label { font-size: 11px; }
     .card .value { font-size: 22px; }
     .card .value .value-num { font-size: 26px; }
@@ -1075,10 +1111,19 @@ TEMPLATE = """
       {% endif %}
     </div>
     {% if page == 'today' %}
-    <div class="card forecast" id="forecastCard">
-      <div class="label">오늘 마감 예상 매출 <span class="forecast-tag">참고용</span></div>
+    <div class="card forecast" id="forecastCard" data-state="loading">
+      <div class="label">오늘 마감 예상 매출 <span class="forecast-tag">예상</span></div>
       <div class="value" id="forecastValue">-</div>
       <div class="count" id="forecastRange">계산 중…</div>
+      <div class="fc-meter" id="forecastMeter">
+        <div class="fc-bar" aria-hidden="true"><div class="fc-done" id="fcDone"></div><div class="fc-exp" id="fcExp"></div></div>
+        <div class="fc-marker" aria-hidden="true"><span class="fc-line" id="fcLine"></span><span class="fc-tick" id="fcTickLow"></span><span class="fc-tick" id="fcTickHigh"></span><span class="fc-dot" id="fcDot"></span></div>
+        <div class="fc-legend">
+          <span class="fc-item"><span class="fc-swatch done" aria-hidden="true"></span><span id="fcDoneText"></span></span>
+          <span class="fc-item"><span class="fc-swatch exp" aria-hidden="true"></span><span id="fcExpText"></span></span>
+        </div>
+        <div class="fc-rangetext" id="fcRangeText"></div>
+      </div>
       <div id="forecastBadges"></div>
       <div class="forecast-note" id="forecastNote"></div>
     </div>
@@ -2530,22 +2575,50 @@ TEMPLATE = """
         if (!valueEl) return;
         const rangeEl = document.getElementById('forecastRange');
         const noteEl = document.getElementById('forecastNote');
+        function setNoteLines(lines) {
+          noteEl.textContent = '';
+          lines.forEach((t) => { const line = document.createElement('div'); line.textContent = t; noteEl.appendChild(line); });
+        }
         const badgesEl = document.getElementById('forecastBadges');
+        const cardEl = document.getElementById('forecastCard');
+        function setState(s) { if (cardEl) cardEl.setAttribute('data-state', s); }
         badgesEl.textContent = '';
+        noteEl.removeAttribute('title');
         if (!f || f.state === 'unknown') {
+          setState('unknown');
           valueEl.textContent = '-';
           rangeEl.textContent = f ? '비교할 과거 기록이 부족해요' : '계산하지 못했어요 (다른 화면은 정상이에요)';
-          noteEl.textContent = '';
+          setNoteLines([]);
           return;
         }
         if (f.state === 'early') {
+          setState('early');
           valueEl.textContent = '-';
           rangeEl.textContent = '아직 예측이 불안정해요';
-          noteEl.textContent = '평소 이 시각엔 하루 매출의 ' + f.share_pct + '%만 쌓여 있어요. 하루의 20% 이상이 쌓이는 시각부터 표시돼요.';
+          setNoteLines(['평소 이 시각엔 하루 매출의 ' + f.share_pct + '%만 쌓여 있어요.', '하루의 20% 이상이 쌓이는 시각부터 표시돼요.']);
           return;
         }
-        valueEl.innerHTML = formatCompactWonHTML(f.estimate);
-        rangeEl.textContent = '예상 범위 ' + compactWonText(f.low) + ' ~ ' + compactWonText(f.high);
+        setState('ok');
+        // 이미 확정된 금액보다 낮은 값은 의미가 없어서 범위의 아래쪽은 지금까지 매출에서 끊음
+        const low = Math.max(f.low, f.today_cum);
+        const high = Math.max(f.high, low);
+        const est = Math.max(f.estimate, f.today_cum);
+        valueEl.innerHTML = '<span class="fc-approx">≈ </span>' + formatCompactWonHTML(est);
+        rangeEl.textContent = '';
+        // 막대: 확정(꽉 찬 막대) + 앞으로 예상되는 부분(빗금), 아래에 예상 범위 눈금
+        const scale = Math.max(high, est) * 1.04;
+        const pct = (n) => Math.max(0, Math.min(100, n / scale * 100));
+        document.getElementById('fcDone').style.width = pct(f.today_cum) + '%';
+        document.getElementById('fcExp').style.width = Math.max(0, pct(est) - pct(f.today_cum)) + '%';
+        const lineEl = document.getElementById('fcLine');
+        lineEl.style.left = pct(low) + '%';
+        lineEl.style.width = Math.max(0, pct(high) - pct(low)) + '%';
+        document.getElementById('fcTickLow').style.left = pct(low) + '%';
+        document.getElementById('fcTickHigh').style.left = 'calc(' + pct(high) + '% - 2px)';
+        document.getElementById('fcDot').style.left = pct(est) + '%';
+        setText('fcDoneText', f.as_of + ' 확정 ' + compactWonText(f.today_cum));
+        setText('fcExpText', '예상 +' + compactWonText(Math.max(0, est - f.today_cum)));
+        setText('fcRangeText', '예상 범위 ' + compactWonText(low) + ' ~ ' + compactWonText(high));
         function addBadge(text, pct, isWeek) {
           if (pct === null || pct === undefined) return;
           const b = document.createElement('div');
@@ -2555,7 +2628,11 @@ TEMPLATE = """
         }
         addBadge('어제 마감(' + compactWonText(f.yesterday_total) + ') 대비', f.yesterday_pct, false);
         addBadge('1주일 전 마감(' + compactWonText(f.week_total) + ') 대비', f.week_pct, true);
-        noteEl.textContent = f.as_of + ' 기준 지금까지 ' + compactWonText(f.today_cum) + ' · 평소 이 시각엔 하루 매출의 약 ' + f.share_pct + '%가 쌓여 있어요 (' + f.basis_label + ')';
+        // 한 줄만 보이게 하고, 자세한 기준은 마우스를 올렸을 때(title) 보여줌. 비교 기간이 평소(같은 요일 4번)와 다를 때만 줄을 덧붙임
+        const lines = ['평소 이 시각엔 하루의 약 ' + f.share_pct + '%'];
+        if (String(f.basis_label || '').indexOf('최근') === 0) lines.push('(' + f.basis_label + ')');
+        setNoteLines(lines);
+        noteEl.title = f.as_of + ' 기준 · ' + (f.basis_label || '') + '으로 비교한 예상이에요. 실제 마감 매출과 다를 수 있어요.';
       }
 
       function updateInflowStats(data, compareLabel) {
