@@ -1039,6 +1039,26 @@ TEMPLATE = """
   .top-tab-bar a .tab-icon { font-size: 18px; line-height: 1; }
   .top-tab-bar a.active { color: #03c75a; background: rgba(3,199,90,0.1); }
   [data-theme="dark"] .top-tab-bar a.active { color: #4ade80; background: rgba(3,199,90,0.18); }
+  .alert-ctl { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .alert-btn { font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border-input); background: var(--bg-card); color: var(--text-muted); cursor: pointer; touch-action: manipulation; }
+  .alert-btn:hover { background: var(--detail-btn-bg); }
+  .alert-btn:focus-visible, .order-toast-close:focus-visible { outline: 2px solid #03c75a; outline-offset: 2px; }
+  .alert-btn.is-on { border-color: #03c75a; color: #047a38; background: rgba(3,199,90,0.1); }
+  [data-theme="dark"] .alert-btn.is-on { color: #6ee7a0; background: rgba(3,199,90,0.18); }
+  .alert-hint { font-size: 11px; color: var(--text-faint); }
+  .order-toasts { position: fixed; top: 64px; right: 16px; z-index: 1200; display: flex; flex-direction: column; gap: 8px; width: min(340px, calc(100vw - 24px)); pointer-events: none; }
+  .order-toast { position: relative; pointer-events: auto; background: var(--bg-card); border: 1px solid #03c75a; border-radius: 10px; box-shadow: var(--modal-shadow); padding: 10px 32px 10px 14px; animation: order-toast-in 220ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .order-toast.quiet { border-color: var(--border-input); }
+  .order-toast-title { font-size: 14px; font-weight: 700; color: var(--text-primary); }
+  .order-toast-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .order-toast-close { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); font-size: 18px; line-height: 1; cursor: pointer; }
+  .order-toast-close:hover { background: var(--detail-btn-bg); }
+  @keyframes order-toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+  .card.total, .card.realtime, .card.currenthour { position: relative; }
+  .card.order-flash::after { content: ''; position: absolute; inset: 0; border-radius: 12px; background: rgba(3,199,90,0.18); pointer-events: none; animation: order-flash 1.4s ease-out forwards; }
+  @keyframes order-flash { from { opacity: 1; } to { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .order-toast { animation: none; } .card.order-flash::after { animation: none; } }
+  @media (max-width: 480px) { .order-toasts { top: 56px; right: 12px; } }
 </style>
 </head>
 <body>
@@ -1055,6 +1075,14 @@ TEMPLATE = """
       <div class="updated">마지막 동기화: <span id="lastSyncText">{{ last_sync }}</span> · 자동 실시간 갱신 · 기준: 결제일시(payment_date)
         {% if page == 'today' %} · 오늘 집계는 정시 단위로 갱신됩니다 (다음 갱신: <span id="nextUpdateText">{{ next_update }}</span>){% endif %}
       </div>
+      {% if page == 'recent' %}
+      <div class="alert-ctl" id="alertCtl">
+        <button type="button" class="alert-btn is-on" id="alertToggle" aria-pressed="true">새 주문 알림 켬</button>
+        <button type="button" class="alert-btn" id="soundToggle" aria-pressed="false">소리 끔</button>
+        <span class="alert-hint" id="alertHint"></span>
+      </div>
+      <div class="order-toasts" id="orderToasts" role="status" aria-live="polite"></div>
+      {% endif %}
     </div>
   </div>
 
@@ -2691,6 +2719,197 @@ TEMPLATE = """
         data.rows.forEach((r) => addRow(r, false));
       }
 
+      // ===== 새 주문 알림 (최근 30분 화면) =====
+      // 서버가 준 '최근 1시간 결제 목록'에서 처음 보는 상품주문번호가 나타나면 새 주문으로 알림.
+      // 페이지를 처음 열었을 때의 목록은 기준으로만 저장하고 알리지 않음.
+      const ALERT_PREF_KEY = 'hoguda.newOrderAlert.v1';
+      const ALERT_AWAY_MS = 5 * 60 * 1000;   // 이 시간 넘게 갱신이 끊겼다 돌아오면(절전 등) 소리·반짝임 없이 조용히 알림
+      const ALERT_TOAST_MS = 15000;
+      const ALERT_TOAST_MAX = 3;
+      const ALERT_SEEN_MAX = 600;
+      const alertPrefs = { on: true, sound: false };
+      try {
+        const saved = JSON.parse(localStorage.getItem(ALERT_PREF_KEY) || 'null');
+        if (saved && typeof saved === 'object') {
+          if (typeof saved.on === 'boolean') alertPrefs.on = saved.on;
+          if (typeof saved.sound === 'boolean') alertPrefs.sound = saved.sound;
+        }
+      } catch (e) { /* 저장소를 못 써도 기본값으로 동작 */ }
+      function saveAlertPrefs() {
+        try { localStorage.setItem(ALERT_PREF_KEY, JSON.stringify(alertPrefs)); } catch (e) { /* 무시 */ }
+      }
+
+      const seenOrderKeys = new Set();
+      let alertSeeded = false;
+      let alertLastFeedAt = 0;
+      let alertAudio = null;
+      let unseenWhileHidden = 0;
+      const baseTitle = document.title;
+
+      function getAlertAudio() {
+        try {
+          if (!alertAudio) {
+            const Ctor = window.AudioContext || window.webkitAudioContext;
+            if (!Ctor) return null;
+            alertAudio = new Ctor();
+            alertAudio.onstatechange = updateAlertControls;
+          }
+          return alertAudio;
+        } catch (e) { return null; }
+      }
+
+      // 브라우저는 사용자가 화면을 한 번 클릭해야 소리를 허용함. 소리를 켜 둔 상태면 첫 클릭/키 입력에서 허용 처리.
+      function unlockAlertAudio() {
+        if (!alertPrefs.sound) return;
+        const ctx = getAlertAudio();
+        if (ctx && ctx.state === 'suspended') { try { ctx.resume(); } catch (e) { /* 무시 */ } }
+      }
+
+      function playChime() {
+        const ctx = getAlertAudio();
+        if (!ctx || ctx.state !== 'running') return false;
+        const t0 = ctx.currentTime;
+        [[880, 0], [1320, 0.12]].forEach((pair) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = pair[0];
+          gain.gain.setValueAtTime(0.0001, t0 + pair[1]);
+          gain.gain.exponentialRampToValueAtTime(0.18, t0 + pair[1] + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t0 + pair[1] + 0.5);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t0 + pair[1]);
+          osc.stop(t0 + pair[1] + 0.55);
+        });
+        return true;
+      }
+
+      function updateAlertControls() {
+        const onBtn = document.getElementById('alertToggle');
+        const sndBtn = document.getElementById('soundToggle');
+        const hint = document.getElementById('alertHint');
+        if (!onBtn || !sndBtn) return;
+        onBtn.textContent = '새 주문 알림 ' + (alertPrefs.on ? '켬' : '끔');
+        onBtn.setAttribute('aria-pressed', alertPrefs.on ? 'true' : 'false');
+        onBtn.classList.toggle('is-on', alertPrefs.on);
+        sndBtn.textContent = '소리 ' + (alertPrefs.sound ? '켬' : '끔');
+        sndBtn.setAttribute('aria-pressed', alertPrefs.sound ? 'true' : 'false');
+        sndBtn.classList.toggle('is-on', alertPrefs.sound);
+        const locked = alertPrefs.on && alertPrefs.sound && !(alertAudio && alertAudio.state === 'running');
+        if (hint) hint.textContent = locked ? '화면을 한 번 클릭하면 소리가 켜져요' : '';
+      }
+
+      function initAlertControls() {
+        const onBtn = document.getElementById('alertToggle');
+        const sndBtn = document.getElementById('soundToggle');
+        if (!onBtn || !sndBtn) return;
+        onBtn.addEventListener('click', () => {
+          alertPrefs.on = !alertPrefs.on;
+          saveAlertPrefs();
+          updateAlertControls();
+        });
+        sndBtn.addEventListener('click', () => {
+          alertPrefs.sound = !alertPrefs.sound;
+          saveAlertPrefs();
+          if (alertPrefs.sound) {
+            // 켜는 순간 한 번 울려서 소리가 나는지 바로 확인할 수 있게 함
+            const ctx = getAlertAudio();
+            if (ctx) Promise.resolve(ctx.resume()).then(() => { playChime(); updateAlertControls(); }).catch(() => {});
+          }
+          updateAlertControls();
+        });
+        document.addEventListener('pointerdown', unlockAlertAudio, { passive: true });
+        document.addEventListener('keydown', unlockAlertAudio);
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) { unseenWhileHidden = 0; document.title = baseTitle; }
+        });
+        updateAlertControls();
+      }
+
+      function showOrderToast(title, sub, quiet) {
+        const box = document.getElementById('orderToasts');
+        if (!box) return;
+        const el = document.createElement('div');
+        el.className = 'order-toast' + (quiet ? ' quiet' : '');
+        const titleEl = document.createElement('div');
+        titleEl.className = 'order-toast-title';
+        titleEl.textContent = title;
+        const subEl = document.createElement('div');
+        subEl.className = 'order-toast-sub';
+        subEl.textContent = sub;
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'order-toast-close';
+        closeBtn.setAttribute('aria-label', '알림 닫기');
+        closeBtn.textContent = '\u00d7';
+        closeBtn.addEventListener('click', () => el.remove());
+        el.appendChild(titleEl);
+        el.appendChild(subEl);
+        el.appendChild(closeBtn);
+        box.insertBefore(el, box.firstChild);
+        while (box.children.length > ALERT_TOAST_MAX) box.removeChild(box.lastChild);
+        setTimeout(() => el.remove(), ALERT_TOAST_MS);
+      }
+
+      function flashOrderCards() {
+        document.querySelectorAll('.card.total, .card.realtime, .card.currenthour').forEach((el) => {
+          el.classList.remove('order-flash');
+          void el.offsetWidth;   // 같은 카드가 연속으로 반짝일 때 애니메이션을 처음부터 다시 시작
+          el.classList.add('order-flash');
+          setTimeout(() => el.classList.remove('order-flash'), 1500);
+        });
+      }
+
+      function handleNewOrders(feed) {
+        // 서버가 목록을 못 줬을 때(null)는 아무 것도 건드리지 않음 - 다음 갱신에서 이어서 처리
+        if (!Array.isArray(feed)) return;
+        const nowMs = Date.now();
+        const fresh = feed.filter((o) => o && !seenOrderKeys.has(o.id));
+        feed.forEach((o) => { if (o) seenOrderKeys.add(o.id); });
+        while (seenOrderKeys.size > ALERT_SEEN_MAX) {
+          seenOrderKeys.delete(seenOrderKeys.values().next().value);
+        }
+        const away = alertLastFeedAt > 0 && (nowMs - alertLastFeedAt) > ALERT_AWAY_MS;
+        alertLastFeedAt = nowMs;
+        if (!alertSeeded) { alertSeeded = true; return; }   // 처음 열었을 때 보이던 주문은 기준으로만 저장
+        if (fresh.length === 0 || !alertPrefs.on) return;
+
+        // 같은 주문번호에 묶인 상품들은 한 건으로 셈
+        const groups = new Map();
+        fresh.forEach((o) => {
+          const key = o.order_id || o.id;
+          let g = groups.get(key);
+          if (!g) { g = { name: o.name, items: 0, amount: 0, time: o.time }; groups.set(key, g); }
+          g.items += 1;
+          g.amount += (o.amount || 0);
+        });
+        const list = Array.from(groups.values());
+        const total = list.reduce((sum, g) => sum + g.amount, 0);
+        const latest = list[0];
+        let title;
+        let sub;
+        if (away) {
+          title = '화면을 보지 않는 동안 ' + list.length + '건이 들어왔어요';
+          sub = '합계 ' + total.toLocaleString() + '원 · 가장 최근 ' + latest.time;
+        } else if (list.length === 1) {
+          title = '새 주문 1건 · ' + total.toLocaleString() + '원';
+          sub = latest.name + (latest.items > 1 ? ' 외 ' + (latest.items - 1) + '개' : '') + ' · ' + latest.time;
+        } else {
+          title = '새 주문 ' + list.length + '건 · 합계 ' + total.toLocaleString() + '원';
+          sub = '가장 최근: ' + latest.name + ' · ' + latest.time;
+        }
+        showOrderToast(title, sub, away);
+        if (!away) {
+          flashOrderCards();
+          if (alertPrefs.sound) playChime();
+        }
+        if (document.hidden) {
+          unseenWhileHidden += list.length;
+          document.title = '(새 주문 ' + unseenWhileHidden + '건) ' + baseTitle;
+        }
+      }
+
       function safeUpdate(fn) {
         // 한 카드의 표시 오류가 다른 카드/차트 갱신을 막지 않게 격리
         try { fn(); } catch (e) { console.warn('추가 카드 갱신 오류:', e); }
@@ -2760,6 +2979,7 @@ TEMPLATE = """
             updateNewReturningBar(data.new_returning);
             safeUpdate(() => updateSalesPace(data.sales_pace));
             safeUpdate(() => updateLastPayment(data.last_payment));
+            safeUpdate(() => handleNewOrders(data.new_orders));
           }
       }
 
@@ -2800,6 +3020,8 @@ TEMPLATE = """
           }
         }
       }
+
+      if (PAGE === 'recent') initAlertControls();
 
       // 페이지가 막 열렸을 때(새로고침, 다른 페이지에서 이동 포함)도 숫자가 0에서부터
       // 올라가는 생동감 있는 효과를 바로 보여주기 위해, 주기적 폴링과 별개로 페이지
@@ -5855,6 +6077,44 @@ def get_inflow_order_stats(start_iso, end_iso, compare_start_iso, compare_end_is
     return {"total": total, "rows": rows}
 
 
+NEW_ORDER_FEED_MINUTES = 60   # 새 주문 알림용 목록이 되돌아보는 시간(동기화가 잠깐 늦어져도 놓치지 않게 30분보다 넉넉히)
+NEW_ORDER_FEED_LIMIT = 60     # 목록 최대 개수(최신순)
+
+
+def get_new_order_feed(now):
+    """[최근 30분 화면] 새 주문 알림용 결제 목록(최신순).
+    화면은 상품주문번호를 기억해 두었다가, 처음 보는 번호가 나타나면 '새 주문'으로 알립니다.
+    (결제 시각이 아니라 번호로 구분하므로 동기화가 늦게 들어온 주문도 놓치지 않습니다.)"""
+    start = (now - timedelta(minutes=NEW_ORDER_FEED_MINUTES)).strftime(FMT)
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            f"""
+            SELECT product_order_id, order_id, product_name, quantity, {ADJUSTED_AMOUNT_SQL}, substr(payment_date, 12, 8)
+            FROM product_orders
+            WHERE payment_date >= ? AND payment_date <= ?
+            ORDER BY payment_date DESC, product_order_id DESC
+            LIMIT ?
+            """,
+            (start, now.strftime(FMT), NEW_ORDER_FEED_LIMIT),
+        )
+        rows = cur.fetchall()
+    finally:
+        conn.close()
+    return [
+        {
+            "id": str(r[0]),
+            "order_id": str(r[1]) if r[1] is not None else None,
+            "name": r[2] or "",
+            "qty": r[3] or 0,
+            "amount": r[4] or 0,
+            "time": r[5] or "",
+        }
+        for r in rows
+    ]
+
+
 def get_live_snapshot(
     period: str, compare_mode: str = "yesterday", compare_date_str: str = None, settle_date_str: str = None
 ) -> dict:
@@ -5970,6 +6230,7 @@ def get_live_snapshot(
         sync_age_min = _safe_insight("동기화 시각", get_sync_age_minutes, now)
         result["sales_pace"] = _safe_insight("판매 속도", get_sales_pace, now, sync_age_min)
         result["last_payment"] = _safe_insight("마지막 결제", get_last_payment_status, now, sync_age_min)
+        result["new_orders"] = _safe_insight("새 주문 알림", get_new_order_feed, now)
 
     return result
 
