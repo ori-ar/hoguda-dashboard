@@ -1,4 +1,3 @@
-# [업데이트 시험] 이 줄은 업데이트 버튼 동작 확인용 주석입니다. 동작에는 영향이 없습니다.
 """
 매출 현황 대시보드 (Flask 웹앱) v3
 
@@ -25,6 +24,7 @@ import hmac
 import json
 import logging
 import logging.handlers
+import math
 import os
 import queue
 import sqlite3
@@ -800,6 +800,50 @@ TEMPLATE = """
   .chart-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 32px; }
   .chart-row section { margin-bottom: 0; }
   .nr-stats { margin-top: 12px; font-size: 13px; color: var(--text-secondary); line-height: 1.8; }
+
+  /* ---- 판매 속도 점검 / 마감 예상 / 유입경로 건당 금액 (색만으로 구분하지 않고 글자 라벨을 항상 함께 표시) ---- */
+  .pace-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .pace-card { background: var(--bg-card); border-radius: 12px; padding: 18px 20px; box-shadow: var(--card-shadow);
+               border-left: 5px solid var(--lv-bar, #bbb); }
+  .pace-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .pace-title { font-size: 13px; color: var(--text-muted); }
+  .pace-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+                font-size: 12px; font-weight: 700; background: var(--lv-bg, #eee); color: var(--lv-fg, #555); }
+  .pace-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--lv-bar, #999); display: inline-block; }
+  .pace-main { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.25; }
+  .pace-main small { font-size: 14px; font-weight: 600; color: var(--text-muted); margin-right: 4px; }
+  .pace-sub { margin-top: 6px; font-size: 13px; color: var(--text-secondary); line-height: 1.6; font-variant-numeric: tabular-nums; }
+  .pace-hint { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--lv-fg, var(--text-secondary)); line-height: 1.5; }
+  .pace-card[data-level="fast"], .pace-card[data-level="normal"], .pace-card[data-level="ok"] {
+    --lv-bar: #03c75a; --lv-bg: #e6f7ed; --lv-fg: #047a38; }
+  .pace-card[data-level="slow"], .pace-card[data-level="notice"] {
+    --lv-bar: #f0a500; --lv-bg: #fff4d6; --lv-fg: #8a5a00; }
+  .pace-card[data-level="very_slow"], .pace-card[data-level="alert"] {
+    --lv-bar: #e0475a; --lv-bg: #ffe1e5; --lv-fg: #b3202f; }
+  .pace-card[data-level="quiet"], .pace-card[data-level="unknown"], .pace-card[data-level="stale"], .pace-card[data-level="loading"] {
+    --lv-bar: #9aa0a6; --lv-bg: #eceff1; --lv-fg: #4b5359; }
+  [data-theme="dark"] .pace-card[data-level="fast"], [data-theme="dark"] .pace-card[data-level="normal"], [data-theme="dark"] .pace-card[data-level="ok"] {
+    --lv-bar: #4ade80; --lv-bg: rgba(3,199,90,0.18); --lv-fg: #6ee7a0; }
+  [data-theme="dark"] .pace-card[data-level="slow"], [data-theme="dark"] .pace-card[data-level="notice"] {
+    --lv-bar: #fbbf24; --lv-bg: rgba(251,191,36,0.16); --lv-fg: #fcd34d; }
+  [data-theme="dark"] .pace-card[data-level="very_slow"], [data-theme="dark"] .pace-card[data-level="alert"] {
+    --lv-bar: #ff6b7d; --lv-bg: rgba(224,71,90,0.2); --lv-fg: #ff9aa6; }
+  [data-theme="dark"] .pace-card[data-level="quiet"], [data-theme="dark"] .pace-card[data-level="unknown"],
+  [data-theme="dark"] .pace-card[data-level="stale"], [data-theme="dark"] .pace-card[data-level="loading"] {
+    --lv-bar: #6b7280; --lv-bg: #2a2a3e; --lv-fg: #b8b8c4; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+  .card.forecast .value { font-variant-numeric: tabular-nums; }
+  .forecast-tag { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: var(--detail-btn-bg); color: var(--text-muted); margin-left: 4px; vertical-align: middle; }
+  .forecast-note { font-size: 11px; color: var(--text-faint); margin-top: 6px; line-height: 1.5; }
+  .inflow-table th, .inflow-table td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .inflow-table th:not(:first-child), .inflow-table td:not(:first-child) { text-align: right; }
+  .inflow-table td:first-child { white-space: normal; word-break: break-all; }
+  .inflow-table tr.inflow-total td { font-weight: 700; background: var(--table-header-bg); }
+  .inflow-delta.up { color: #047a38; }
+  .inflow-delta.down { color: #b3202f; }
+  [data-theme="dark"] .inflow-delta.up { color: #6ee7a0; }
+  [data-theme="dark"] .inflow-delta.down { color: #ff9aa6; }
+  .inflow-note { margin-top: 8px; font-size: 12px; color: var(--text-faint); line-height: 1.5; }
   .chart-box-timeline { height: 280px; }
   .donut-wrap { position: relative; height: 200px; }
   .nr-bar { display: flex; width: 100%; height: 34px; border-radius: 8px; overflow: hidden; }
@@ -1031,6 +1075,15 @@ TEMPLATE = """
       {% endif %}
     </div>
     {% if page == 'today' %}
+    <div class="card forecast" id="forecastCard">
+      <div class="label">오늘 마감 예상 매출 <span class="forecast-tag">참고용</span></div>
+      <div class="value" id="forecastValue">-</div>
+      <div class="count" id="forecastRange">계산 중…</div>
+      <div id="forecastBadges"></div>
+      <div class="forecast-note" id="forecastNote"></div>
+    </div>
+    {% endif %}
+    {% if page == 'today' %}
     <div class="card cancel-return">
       <div class="label">{{ period_label }} 환불 금액</div>
       <div class="value" id="cancelReturnValue">{{ fmt_won(summary.cancel_amount + summary.return_amount) }}</div>
@@ -1194,6 +1247,18 @@ TEMPLATE = """
       </div>
     </section>
   </div>
+  <section aria-labelledby="inflowStatsTitle">
+    <h2 id="inflowStatsTitle">{{ period_label }} 유입경로별 건수 · 건당 금액</h2>
+    <div class="chart-box">
+      <div class="table-scroll">
+        <table class="inflow-table">
+          <thead><tr><th>유입경로</th><th>주문 건수</th><th>매출</th><th>건당 금액</th><th id="inflowCompareHead">비교일 건당 금액</th></tr></thead>
+          <tbody id="inflowStatsBody"><tr><td colspan="5">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="inflow-note">건수는 주문번호 기준(평균 객단가와 같은 방식)입니다. 비교일은 하루 전체의 건당 금액이라 건수·매출은 직접 비교하지 않고 건당 금액만 비교하며, 주문이 5건 미만인 경로는 증감률을 표시하지 않습니다. 한 주문 안의 상품들이 서로 다른 경로로 잡히면 경로별로 각각 세어져서, 경로별 건수의 합이 '전체'보다 몇 건 많을 수 있어요.</div>
+    </div>
+  </section>
   <section>
     <h2>{{ period_label }} 신규/재구매 고객비율</h2>
     <div class="chart-box">
@@ -1256,6 +1321,33 @@ TEMPLATE = """
   </section>
   {% endif %}
 
+
+  {% if page == 'recent' %}
+  <section aria-labelledby="paceTitle">
+    <h2 id="paceTitle">판매 속도 점검</h2>
+    <div class="pace-grid">
+      <div class="pace-card" id="paceCard" data-level="loading">
+        <div class="pace-head">
+          <span class="pace-badge"><span class="pace-dot" aria-hidden="true"></span><span id="paceBadge">불러오는 중…</span></span>
+          <span class="pace-title">최근 30분 판매 속도 (결제 건수 기준)</span>
+        </div>
+        <div class="pace-main" id="paceMain">-</div>
+        <div class="pace-sub" id="paceSub"></div>
+        <div class="pace-hint" id="paceHint"></div>
+      </div>
+      <div class="pace-card" id="gapCard" data-level="loading">
+        <div class="pace-head">
+          <span class="pace-badge"><span class="pace-dot" aria-hidden="true"></span><span id="gapBadge">불러오는 중…</span></span>
+          <span class="pace-title">마지막 결제 후 경과 시간</span>
+        </div>
+        <div class="pace-main" id="gapMain">-</div>
+        <div class="pace-sub" id="gapSub"></div>
+        <div class="pace-hint" id="gapHint"></div>
+      </div>
+    </div>
+    <div class="sr-only" role="status" aria-live="polite" id="paceLive"></div>
+  </section>
+  {% endif %}
 
   {% if page == 'recent' %}
   <section>
@@ -1985,6 +2077,7 @@ TEMPLATE = """
       const PAGE = {{ page | tojson }};
       const REFRESH_MS = {{ refresh_seconds }} * 1000;
       {% if page == 'today' %}
+      const COMPARE_SHORT_LABEL = {{ compare_label | tojson }};
       const API_URL = '/api/today?compare=' + encodeURIComponent({{ compare_mode | tojson }}) + '&date=' + encodeURIComponent({{ compare_date_value | tojson }}) + '&settle_date=' + encodeURIComponent({{ settle_date_value | tojson }});
       {% else %}
       const API_URL = '/api/recent';
@@ -2341,6 +2434,191 @@ TEMPLATE = """
         chart.update();
       }
 
+      // ===== 추가 카드: 판매 속도 점검(30분) / 마감 예상·유입경로 건당 금액(오늘) =====
+      // 각 카드는 서버에서 계산에 실패하면 null이 와도 그 카드만 '계산 불가'로 표시하고 나머지 화면은 그대로 둡니다.
+      function compactWonText(n) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = formatCompactWonHTML(n);
+        return tmp.textContent;
+      }
+
+      function setCardLevel(id, level) {
+        const el = document.getElementById(id);
+        if (el) el.setAttribute('data-level', level || 'unknown');
+      }
+
+      function formatElapsed(totalSeconds) {
+        const sec = Math.max(0, Math.floor(totalSeconds));
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        const s = sec % 60;
+        if (h > 0) return h + '시간 ' + m + '분';
+        return m + '분 ' + (s < 10 ? '0' + s : s) + '초';
+      }
+
+      let gapState = null;  // {elapsed: 서버가 알려준 경과 초, at: 받은 시각(performance.now)}
+      function renderGapElapsed() {
+        const el = document.getElementById('gapMain');
+        if (!el || !gapState || gapState.elapsed === null) return;
+        el.textContent = formatElapsed(gapState.elapsed + (performance.now() - gapState.at) / 1000);
+      }
+      setInterval(renderGapElapsed, 1000);
+
+      const lastPaceLevels = {};
+      function announceLevel(key, label, level) {
+        // 판단이 나빠졌을 때만 화면 낭독기에 알림 (30초마다 같은 말을 반복하지 않게)
+        if (lastPaceLevels[key] === level) return;
+        const first = lastPaceLevels[key] === undefined;
+        lastPaceLevels[key] = level;
+        if (first || !['slow', 'very_slow', 'notice', 'alert'].includes(level)) return;
+        const live = document.getElementById('paceLive');
+        if (live) live.textContent = label + ' 상태가 되었어요';
+      }
+
+      function updateSalesPace(p) {
+        if (!document.getElementById('paceCard')) return;
+        if (!p) {
+          setCardLevel('paceCard', 'unknown');
+          setText('paceBadge', '계산 불가');
+          setText('paceMain', '-');
+          setText('paceSub', '');
+          setText('paceHint', '판매 속도를 계산하지 못했어요. 다른 화면은 정상이에요.');
+          return;
+        }
+        setCardLevel('paceCard', p.level);
+        setText('paceBadge', p.label);
+        setText('paceMain', p.ratio_pct === null ? '-' : ('평소의 ' + p.ratio_pct + '%'));
+        let sub = '최근 30분 ' + p.cur_count.toLocaleString() + '건 · ' + p.cur_amount.toLocaleString() + '원';
+        if (p.base_count !== null && p.base_amount !== null) {
+          sub += '\\n평소 약 ' + p.base_count + '건 · ' + p.base_amount.toLocaleString() + '원 (지난 ' + p.weeks + '주 같은 요일·같은 시각의 30분, 중간값)';
+        }
+        const subEl = document.getElementById('paceSub');
+        if (subEl) { subEl.style.whiteSpace = 'pre-line'; setText('paceSub', sub); }
+        setText('paceHint', p.hint || '');
+        announceLevel('pace', '판매 속도 ' + p.label, p.level);
+      }
+
+      function updateLastPayment(g) {
+        if (!document.getElementById('gapCard')) return;
+        if (!g) {
+          gapState = null;
+          setCardLevel('gapCard', 'unknown');
+          setText('gapBadge', '계산 불가');
+          setText('gapMain', '-');
+          setText('gapSub', '');
+          setText('gapHint', '마지막 결제 시각을 계산하지 못했어요. 다른 화면은 정상이에요.');
+          return;
+        }
+        setCardLevel('gapCard', g.level);
+        setText('gapBadge', g.label);
+        gapState = { elapsed: g.elapsed_seconds, at: performance.now() };
+        const mainEl = document.getElementById('gapMain');
+        if (mainEl) {
+          if (g.elapsed_seconds === null) mainEl.textContent = '-';
+          else renderGapElapsed();
+        }
+        let sub = '마지막 결제 ' + g.last_time_label;
+        if (g.product_name) sub += ' · ' + g.amount.toLocaleString() + '원\\n' + g.product_name;
+        const subEl = document.getElementById('gapSub');
+        if (subEl) { subEl.style.whiteSpace = 'pre-line'; setText('gapSub', sub); }
+        setText('gapHint', g.hint || '');
+        announceLevel('gap', '무판매 ' + g.label, g.level);
+      }
+
+      function updateForecast(f) {
+        const valueEl = document.getElementById('forecastValue');
+        if (!valueEl) return;
+        const rangeEl = document.getElementById('forecastRange');
+        const noteEl = document.getElementById('forecastNote');
+        const badgesEl = document.getElementById('forecastBadges');
+        badgesEl.textContent = '';
+        if (!f || f.state === 'unknown') {
+          valueEl.textContent = '-';
+          rangeEl.textContent = f ? '비교할 과거 기록이 부족해요' : '계산하지 못했어요 (다른 화면은 정상이에요)';
+          noteEl.textContent = '';
+          return;
+        }
+        if (f.state === 'early') {
+          valueEl.textContent = '-';
+          rangeEl.textContent = '아직 예측이 불안정해요';
+          noteEl.textContent = '평소 이 시각엔 하루 매출의 ' + f.share_pct + '%만 쌓여 있어요. 하루의 20% 이상이 쌓이는 시각부터 표시돼요.';
+          return;
+        }
+        valueEl.innerHTML = formatCompactWonHTML(f.estimate);
+        rangeEl.textContent = '예상 범위 ' + compactWonText(f.low) + ' ~ ' + compactWonText(f.high);
+        function addBadge(text, pct, isWeek) {
+          if (pct === null || pct === undefined) return;
+          const b = document.createElement('div');
+          b.className = 'compare-badge ' + (isWeek ? 'week ' : '') + (pct >= 0 ? 'up' : 'down');
+          b.textContent = text + ' ' + (pct >= 0 ? '+' : '') + pct + '%';
+          badgesEl.appendChild(b);
+        }
+        addBadge('어제 마감(' + compactWonText(f.yesterday_total) + ') 대비', f.yesterday_pct, false);
+        addBadge('1주일 전 마감(' + compactWonText(f.week_total) + ') 대비', f.week_pct, true);
+        noteEl.textContent = f.as_of + ' 기준 지금까지 ' + compactWonText(f.today_cum) + ' · 평소 이 시각엔 하루 매출의 약 ' + f.share_pct + '%가 쌓여 있어요 (' + f.basis_label + ')';
+      }
+
+      function updateInflowStats(data, compareLabel) {
+        const body = document.getElementById('inflowStatsBody');
+        if (!body) return;
+        body.textContent = '';
+        if (!data) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 5;
+          td.textContent = '계산하지 못했어요 (다른 화면은 정상이에요)';
+          tr.appendChild(td);
+          body.appendChild(tr);
+          return;
+        }
+        const head = document.getElementById('inflowCompareHead');
+        if (head) head.textContent = (compareLabel ? compareLabel + ' ' : '비교일 ') + '건당 금액';
+        function addRow(r, isTotal) {
+          const tr = document.createElement('tr');
+          if (isTotal) tr.className = 'inflow-total';
+          const cells = [
+            r.name,
+            r.orders.toLocaleString() + '건',
+            r.revenue.toLocaleString() + '원',
+            r.avg === null ? '-' : r.avg.toLocaleString() + '원',
+          ];
+          cells.forEach((text) => {
+            const td = document.createElement('td');
+            td.textContent = text;
+            tr.appendChild(td);
+          });
+          const tdCmp = document.createElement('td');
+          if (r.compare_avg === null || r.compare_avg === undefined) {
+            tdCmp.textContent = '-';
+          } else {
+            tdCmp.textContent = r.compare_avg.toLocaleString() + '원';
+            if (r.avg_pct !== null && r.avg_pct !== undefined) {
+              const delta = document.createElement('span');
+              delta.className = 'inflow-delta ' + (r.avg_pct >= 0 ? 'up' : 'down');
+              delta.textContent = ' (' + (r.avg_pct >= 0 ? '▲ +' : '▼ ') + r.avg_pct + '%)';
+              tdCmp.appendChild(delta);
+            }
+          }
+          tr.appendChild(tdCmp);
+          body.appendChild(tr);
+        }
+        addRow(data.total, true);
+        if (data.rows.length === 0) {
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 5;
+          td.textContent = '아직 결제가 없어요';
+          tr.appendChild(td);
+          body.appendChild(tr);
+        }
+        data.rows.forEach((r) => addRow(r, false));
+      }
+
+      function safeUpdate(fn) {
+        // 한 카드의 표시 오류가 다른 카드/차트 갱신을 막지 않게 격리
+        try { fn(); } catch (e) { console.warn('추가 카드 갱신 오류:', e); }
+      }
+
       async function refresh() {
         // 서버가 느려졌을 때 응답 없는 요청이 쌓이지 않도록 20초가 넘으면 포기하고 재시도 흐름으로 넘김
         const ctrl = new AbortController();
@@ -2384,6 +2662,8 @@ TEMPLATE = """
             updateCountBadge('badge-visitor-week', data.visitor_comparison_week);
             updateVisitorHourlyChart(window.visitorHourlyChartInstance, data.visitor_hourly, data.compare_visitor_hourly);
             updateNewReturningBar(data.new_returning);
+            safeUpdate(() => updateForecast(data.day_forecast));
+            safeUpdate(() => updateInflowStats(data.inflow_stats, COMPARE_SHORT_LABEL));
             syncVisitorChartHeight();
           } else if (PAGE === 'recent') {
             animateValueTo('cancelValue', data.cancel_amount, formatCompactWonHTML);
@@ -2401,6 +2681,8 @@ TEMPLATE = """
             updateCountBadge('badge-visitor-window-yesterday', data.visitor_window_comparison_yesterday);
             updateCountBadge('badge-visitor-window-week', data.visitor_window_comparison_week);
             updateNewReturningBar(data.new_returning);
+            safeUpdate(() => updateSalesPace(data.sales_pace));
+            safeUpdate(() => updateLastPayment(data.last_payment));
           }
       }
 
@@ -5165,6 +5447,337 @@ def get_day_comparison(
     }
 
 
+# ===================== 판매 속도 점검 / 마감 예상 / 유입경로 건수 (오늘·최근30분 화면 추가 카드) =====================
+# 이 블록의 함수들은 읽기 전용이고, 계산 중 문제가 생겨도 _safe_insight()가 그 카드만 건너뛰게 해서
+# 기존 화면(매출·차트 등)에는 영향이 없도록 되어 있습니다.
+_insight_logger = logging.getLogger("dashboard.insight")
+
+SYNC_STALE_MINUTES = 5      # 동기화가 이 시간(분) 넘게 성공하지 않으면 '지연'으로 보고 판단을 보류 (평소 1분 간격)
+PACE_WEEKS = 4              # '평소' 기준 = 지난 N주 같은 요일의 같은 시간대
+FORECAST_MIN_SHARE = 0.20   # 평소 이 시각까지 하루 매출의 20%가 쌓이기 전에는 마감 예상을 표시하지 않음
+PACE_MIN_BASE_COUNT = 3     # 평소 30분 건수가 이만큼 안 되는 시간대는 속도 판단을 하지 않음 (표본이 너무 작음)
+PACE_OVERDISPERSION = 0.25  # 같은 시간대 건수가 주마다 달라지는 폭(25%)을 판단에 반영
+INFLOW_MIN_ORDERS_FOR_DELTA = 5   # 유입경로별 건당 금액 증감률은 주문이 이 건수 이상일 때만 표시
+
+
+def _median(values):
+    vals = sorted(values)
+    n = len(vals)
+    if n == 0:
+        return None
+    mid = n // 2
+    return vals[mid] if n % 2 else (vals[mid - 1] + vals[mid]) / 2
+
+
+def _parse_kst(text):
+    """DB의 '2026-12-11T11:45:23.574+09:00' 형태 문자열을 KST datetime으로 바꿈. 실패하면 None."""
+    try:
+        return datetime.strptime(str(text)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=KST)
+    except (ValueError, TypeError):
+        return None
+
+
+def _safe_insight(name, fn, *args):
+    try:
+        return fn(*args)
+    except Exception:
+        _insight_logger.exception("%s 계산 실패 - 이 카드만 건너뜁니다", name)
+        return None
+
+
+def _range_stats(cur, start_dt, end_dt):
+    """[start_dt, end_dt) 구간의 (결제 건수, 결제 금액) - 화면의 '총매출/건수'와 같은 기준."""
+    cur.execute(
+        f"""
+        SELECT COUNT(*), COALESCE(SUM({ADJUSTED_AMOUNT_SQL}), 0)
+        FROM product_orders
+        WHERE payment_date >= ? AND payment_date < ?
+        """,
+        (start_dt.strftime(FMT), end_dt.strftime(FMT)),
+    )
+    return cur.fetchone()
+
+
+def _first_full_day(cur):
+    """DB에 기록이 있는 첫 '온전한 하루'의 0시. (수집 시작 당일은 일부만 있어서 비교 기준에서 뺌)"""
+    cur.execute("SELECT MIN(payment_date) FROM product_orders")
+    row = cur.fetchone()
+    first = _parse_kst(row[0]) if row and row[0] else None
+    if first is None:
+        return None
+    return (first + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def get_sync_age_minutes(now):
+    """마지막으로 성공한 동기화가 몇 분 전인지. 기록이 없으면 None."""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT MAX(finished_at) FROM sync_log WHERE status = 'SUCCESS'")
+        row = cur.fetchone()
+    finally:
+        conn.close()
+    finished = _parse_kst(row[0]) if row and row[0] else None
+    if finished is None:
+        return None
+    return max(0.0, (now - finished).total_seconds() / 60)
+
+
+def get_sales_pace(now, sync_age_min):
+    """[최근 30분 화면] 판매 속도 신호등.
+    최근 30분 결제 건수를 '지난 4주 같은 요일·같은 시각의 30분' 중간값과 비교합니다.
+    30분은 표본이 작아 건수가 원래 들쭉날쭉하므로, 단순 비율이 아니라 '평소 변동폭을 감안해도 유난히 적은지'로 판단합니다
+    (최근 두 달 기록으로 보정: 평소 날에는 빨강 약 2~3%, 노랑 약 7%만 나오고, 건수가 30%로 줄면 약 80%가 노랑/빨강으로 잡힘)."""
+    window = timedelta(minutes=RECENT_MINUTES)
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur_count, cur_amount = _range_stats(cur, now - window, now)
+        first_full = _first_full_day(cur)
+        hist = []
+        for k in range(1, PACE_WEEKS + 1):
+            t = now - timedelta(days=7 * k)
+            if first_full is None or t - window < first_full:
+                continue
+            hist.append(_range_stats(cur, t - window, t))
+    finally:
+        conn.close()
+
+    base_count = _median([c for c, _ in hist])
+    base_amount = _median([a for _, a in hist])
+    result = {
+        "level": "unknown", "label": "비교 자료 부족", "hint": "같은 요일 기록이 2주 이상 쌓이면 표시돼요.",
+        "ratio_pct": None, "cur_count": cur_count, "cur_amount": cur_amount,
+        "base_count": None if base_count is None else round(base_count, 1),
+        "base_amount": None if base_amount is None else int(round(base_amount)),
+        "weeks": len(hist),
+    }
+    if sync_age_min is not None and sync_age_min > SYNC_STALE_MINUTES:
+        result.update(
+            level="stale", label="동기화 지연",
+            hint=f"마지막 동기화가 {int(sync_age_min)}분 전이라 최근 판매가 덜 잡혔을 수 있어요.",
+        )
+        return result
+    if len(hist) < 2:
+        return result
+    if base_count < PACE_MIN_BASE_COUNT:
+        result.update(level="quiet", label="원래 한산한 시간",
+                      hint=f"이 시간대는 평소에도 30분에 {PACE_MIN_BASE_COUNT}건이 안 돼서 속도 판단을 하지 않아요.")
+        return result
+
+    ratio = cur_count / base_count
+    z = (cur_count - base_count) / math.sqrt(base_count + (PACE_OVERDISPERSION * base_count) ** 2)
+    result["ratio_pct"] = int(round(ratio * 100))
+    if z <= -1.7 and ratio < 0.6:
+        result.update(level="very_slow", label="많이 느림",
+                      hint="평소보다 확연히 적어요. 광고 중단·품절·상품 오류가 없는지 확인해 보세요.")
+    elif z <= -1.2 and ratio < 0.8:
+        result.update(level="slow", label="다소 느림",
+                      hint="평소보다 느려요. 광고 노출·재고·가격 변경이 없었는지 확인해 보세요.")
+    elif z >= 1.5 and ratio >= 1.3:
+        result.update(level="fast", label="평소보다 빠름", hint="평소보다 빠르게 팔리고 있어요.")
+    else:
+        hint = "평소와 비슷한 속도예요." if ratio >= 0.9 else "평소보다 조금 적지만 정상 변동 범위예요."
+        result.update(level="normal", label="순조로움", hint=hint)
+    return result
+
+
+def get_last_payment_status(now, sync_age_min):
+    """[최근 30분 화면] 마지막 결제 후 경과 시간.
+    '평소 같으면 이 시간 동안 몇 건이 들어왔을지'(지난 4주 같은 요일 같은 시각 구간의 중간값)를 기준으로,
+    그보다 훨씬 조용하면 주의/경고를 띄웁니다. (밤처럼 원래 조용한 시간은 경고하지 않음)"""
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            f"""
+            SELECT payment_date, product_name, {ADJUSTED_AMOUNT_SQL}
+            FROM product_orders
+            WHERE payment_date <= ?
+            ORDER BY payment_date DESC
+            LIMIT 1
+            """,
+            (now.strftime(FMT),),
+        )
+        row = cur.fetchone()
+        if not row:
+            return {"level": "unknown", "label": "결제 기록 없음", "hint": "", "elapsed_seconds": None,
+                    "last_time_label": "-", "product_name": "", "amount": 0, "expected_count": None, "weeks": 0}
+        last = _parse_kst(row[0])
+        if last is None:
+            return None
+        first_full = _first_full_day(cur)
+        expected = []
+        for k in range(1, PACE_WEEKS + 1):
+            t0 = last - timedelta(days=7 * k)
+            t1 = now - timedelta(days=7 * k)
+            if first_full is None or t0 < first_full:
+                continue
+            expected.append(_range_stats(cur, t0, t1)[0])
+    finally:
+        conn.close()
+
+    elapsed = max(0, int((now - last).total_seconds()))
+    elapsed_min = elapsed / 60
+    if last.date() == now.date():
+        last_label = last.strftime("%H:%M:%S")
+    else:
+        last_label = f"{last.month}/{last.day} {last.strftime('%H:%M:%S')}"
+    exp = _median(expected)
+    result = {
+        "level": "unknown", "label": "비교 자료 부족", "hint": "같은 요일 기록이 2주 이상 쌓이면 판단해요.",
+        "elapsed_seconds": elapsed, "last_time_label": last_label,
+        "product_name": row[1] or "", "amount": row[2] or 0,
+        "expected_count": None if exp is None else round(exp, 1), "weeks": len(expected),
+    }
+    if sync_age_min is not None and sync_age_min > SYNC_STALE_MINUTES:
+        result.update(level="stale", label="동기화 지연",
+                      hint=f"동기화가 {int(sync_age_min)}분째 멈춰 있어요. 실제로는 더 최근에 결제됐을 수 있어요.")
+        return result
+    if len(expected) < 2:
+        return result
+    exp_text = f"약 {int(round(exp))}건"
+    if exp >= 8 and elapsed_min >= 30:
+        result.update(level="alert", label="경고",
+                      hint=f"평소 같으면 이 시간 동안 {exp_text}은 결제됐어요. 광고·재고·상품 상태를 확인해 보세요.")
+    elif exp >= 5 and elapsed_min >= 15:
+        result.update(level="notice", label="주의", hint=f"평소 같으면 이 시간 동안 {exp_text}은 결제됐어요.")
+    elif exp < 2 and elapsed_min >= 15:
+        result.update(level="quiet", label="한산한 시간", hint="평소에도 이 시간대에는 결제가 드문 편이에요.")
+    else:
+        hint = f"평소 같으면 이 시간 동안 {exp_text} 결제돼요." if exp >= 1 else "정상 간격이에요."
+        result.update(level="ok", label="정상", hint=hint)
+    return result
+
+
+def get_day_end_forecast(now):
+    """[오늘 화면] 오늘 마감 예상 매출.
+    평소 '이 시각까지 하루 매출의 몇 %가 쌓였는지'를 같은 요일 최근 4일(부족하면 최근 7일)로 구해서
+    지금까지 매출을 그 비율로 나눕니다. 범위는 비교한 날들 중 가장 낮은/높은 추정치."""
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    offset = now - today_start
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        today_cum = _range_stats(cur, today_start, now)[1]
+        first_full = _first_full_day(cur)
+
+        def day_pair(day_start):
+            cum = _range_stats(cur, day_start, day_start + offset)[1]
+            tot = _range_stats(cur, day_start, day_start + timedelta(days=1))[1]
+            return cum, tot
+
+        def collect(offsets):
+            out = []
+            for k in offsets:
+                ds = today_start - timedelta(days=k)
+                if first_full is None or ds < first_full:
+                    break
+                cum, tot = day_pair(ds)
+                if tot > 0:
+                    out.append((cum, tot))
+            return out
+
+        pairs = collect([7 * k for k in range(1, 9)])[:PACE_WEEKS]
+        basis = f"지난 {len(pairs)}번 같은 요일 기준"
+        if len(pairs) < 3:
+            pairs = collect(range(1, 8))
+            basis = f"최근 {len(pairs)}일 기준"
+        yesterday_total = _range_stats(cur, today_start - timedelta(days=1), today_start)[1]
+        week_total = _range_stats(cur, today_start - timedelta(days=7), today_start - timedelta(days=6))[1]
+    finally:
+        conn.close()
+
+    shares = [cum / tot for cum, tot in pairs if cum / tot > 0.01]
+    result = {
+        "state": "unknown", "estimate": None, "low": None, "high": None, "today_cum": today_cum,
+        "share_pct": None, "n_days": len(shares), "basis_label": basis, "as_of": now.strftime("%H:%M"),
+        "yesterday_total": yesterday_total, "yesterday_pct": None, "week_total": week_total, "week_pct": None,
+    }
+    if len(shares) < 2:
+        return result
+    median_share = _median(shares)
+    result["share_pct"] = int(round(median_share * 100))
+    if median_share < FORECAST_MIN_SHARE:
+        result["state"] = "early"
+        return result
+    estimates = [today_cum / s for s in shares]
+    result["state"] = "ok"
+    result["estimate"] = int(round(today_cum / median_share))
+    # 범위 = 비교한 날들의 최저~최고 추정치에 여유를 더한 값. 여유는 하루가 덜 지났을수록 크게
+    # (최근 한 달 같은 시각 시험에서 실제 마감이 이 범위 안에 든 비율이 약 80~97%였음)
+    margin = 0.03 + 0.12 * (1 - median_share)
+    result["low"] = int(round(min(estimates) * (1 - margin)))
+    result["high"] = int(round(max(estimates) * (1 + margin)))
+    if yesterday_total > 0:
+        result["yesterday_pct"] = round((result["estimate"] - yesterday_total) / yesterday_total * 100, 1)
+    if week_total > 0:
+        result["week_pct"] = round((result["estimate"] - week_total) / week_total * 100, 1)
+    return result
+
+
+def get_inflow_order_stats(start_iso, end_iso, compare_start_iso, compare_end_iso, limit=10):
+    """[오늘 화면] 유입경로별 주문 건수·매출·건당 금액 (+ 비교일의 건당 금액).
+    경로 이름은 유입경로 차트와 같은 기준(COALESCE(inflow_path, '(알 수 없음)'))입니다.
+    건수는 평균 객단가와 같은 방식(order_id 중복 제거)이고, 비교일은 하루 전체의 '건당 금액'만 비교합니다
+    (건수·매출은 하루가 다 지난 날과 진행 중인 오늘을 직접 비교할 수 없어서)."""
+    group_expr = "COALESCE(inflow_path, '(알 수 없음)')"
+    sql = f"""
+        SELECT {group_expr} AS grp, COUNT(DISTINCT order_id), COALESCE(SUM({ADJUSTED_AMOUNT_SQL}), 0) AS revenue
+        FROM product_orders
+        WHERE payment_date >= ? AND payment_date < ?
+        GROUP BY grp
+        ORDER BY revenue DESC
+    """
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(sql, (start_iso, end_iso))
+        today_rows = cur.fetchall()
+        cur.execute(sql, (compare_start_iso, compare_end_iso))
+        compare_map = {name: (orders, revenue) for name, orders, revenue in cur.fetchall()}
+        # '전체' 줄은 경로별 건수를 더하지 않고 따로 셈 (한 주문의 상품들이 서로 다른 경로로 잡히면 경로별 합이 더 커지므로)
+        total_sql = f"SELECT COUNT(DISTINCT order_id), COALESCE(SUM({ADJUSTED_AMOUNT_SQL}), 0) FROM product_orders WHERE payment_date >= ? AND payment_date < ?"
+        cur.execute(total_sql, (start_iso, end_iso))
+        total_orders, total_revenue = cur.fetchone()
+        cur.execute(total_sql, (compare_start_iso, compare_end_iso))
+        c_total_orders, c_total_revenue = cur.fetchone()
+    finally:
+        conn.close()
+
+    def avg(orders, revenue):
+        return int(round(revenue / orders)) if orders else None
+
+    def pct(today_avg, compare_avg, orders):
+        # 건수가 너무 적으면 건당 금액이 한두 건에 크게 흔들려서 증감률을 표시하지 않음
+        if today_avg is None or not compare_avg or orders < INFLOW_MIN_ORDERS_FOR_DELTA:
+            return None
+        return round((today_avg - compare_avg) / compare_avg * 100, 1)
+
+    top = today_rows[:limit]
+    rest = today_rows[limit:]
+    top_names = {name for name, _, _ in top}
+    rows = []
+    for name, orders, revenue in top:
+        c_orders, c_revenue = compare_map.get(name, (0, 0))
+        a, ca = avg(orders, revenue), avg(c_orders, c_revenue)
+        rows.append({"name": name, "orders": orders, "revenue": revenue, "avg": a,
+                     "compare_avg": ca, "avg_pct": pct(a, ca, orders)})
+    if rest:
+        orders = sum(o for _, o, _ in rest)
+        revenue = sum(r for _, _, r in rest)
+        c_orders = sum(o for n, (o, _) in compare_map.items() if n not in top_names)
+        c_revenue = sum(r for n, (_, r) in compare_map.items() if n not in top_names)
+        a, ca = avg(orders, revenue), avg(c_orders, c_revenue)
+        rows.append({"name": "기타", "orders": orders, "revenue": revenue, "avg": a,
+                     "compare_avg": ca, "avg_pct": pct(a, ca, orders)})
+
+    t_avg, c_avg = avg(total_orders, total_revenue), avg(c_total_orders, c_total_revenue)
+    total = {"name": "전체", "orders": total_orders, "revenue": total_revenue, "avg": t_avg,
+             "compare_avg": c_avg, "avg_pct": pct(t_avg, c_avg, total_orders)}
+    return {"total": total, "rows": rows}
+
+
 def get_live_snapshot(
     period: str, compare_mode: str = "yesterday", compare_date_str: str = None, settle_date_str: str = None
 ) -> dict:
@@ -5249,6 +5862,10 @@ def get_live_snapshot(
         result["visitor_hourly"] = get_hourly_visitor_breakdown(now.date(), now.hour)
         result["compare_visitor_hourly"] = get_hourly_visitor_breakdown(compare_target_date, 23)
         result["new_returning"] = get_new_vs_returning(start_iso, end_iso)
+        result["day_forecast"] = _safe_insight("마감 예상", get_day_end_forecast, now)
+        result["inflow_stats"] = _safe_insight(
+            "유입경로 건수", get_inflow_order_stats, start_iso, end_iso, compare_start_str, compare_end_str
+        )
 
     elif period == "recent":
         start_dt = now - timedelta(minutes=RECENT_MINUTES)
@@ -5273,6 +5890,9 @@ def get_live_snapshot(
         result["visitor_window_comparison_yesterday"] = get_visitor_window_comparison(now, 30, 1, "어제")
         result["visitor_window_comparison_week"] = get_visitor_window_comparison(now, 30, 7, "1주일 전")
         result["new_returning"] = get_new_vs_returning(start_iso, end_iso)
+        sync_age_min = _safe_insight("동기화 시각", get_sync_age_minutes, now)
+        result["sales_pace"] = _safe_insight("판매 속도", get_sales_pace, now, sync_age_min)
+        result["last_payment"] = _safe_insight("마지막 결제", get_last_payment_status, now, sync_age_min)
 
     return result
 
