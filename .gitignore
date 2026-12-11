@@ -1,0 +1,39 @@
+# ── 비밀·설정 (절대 올리면 안 됨) ──
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+session_config.json
+.token_cache.json
+token*.json
+
+# ── 데이터·로그 ──
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.csv
+*.log
+*_log.txt
+sync_log.txt*
+changed_product_order_ids.json
+backups/
+
+# ── 브라우저 프로필(로그인 정보 포함)·실행 환경·임시 ──
+*-work-profile/
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# ── 정리용 임시 폴더 ──
+_삭제대기/
+
+# ── 업데이트 장치가 서버에서 만드는 파일 ──
+update_backups/
+deploy_state.json
+update_pending.json
+update_last_error.json
+update_log.txt
+*.upd-tmp

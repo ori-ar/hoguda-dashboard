@@ -1,0 +1,4 @@
+requests
+bcrypt
+python-dotenv
+flask
