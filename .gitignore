@@ -19,6 +19,7 @@ token*.json
 sync_log.txt*
 changed_product_order_ids.json
 backups/
+logs/
 
 # ── 브라우저 프로필(로그인 정보 포함)·실행 환경·임시 ──
 *-work-profile/
