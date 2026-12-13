@@ -368,6 +368,19 @@ except ImportError:
 except Exception as _updater_error:  # 업데이트 장치 문제로 대시보드가 안 켜지는 일은 없게
     print(f"업데이트 기능 꺼짐: {type(_updater_error).__name__}")
 
+# 자동 업데이트 (매일 새벽 정해진 시각에 최신 버전 적용) - 실제 동작은 auto_update.py에 있음.
+# 이 기능에 문제가 있어도 대시보드와 '업데이트' 버튼은 그대로 켜지도록 방어함.
+AUTO_UPDATE_ENABLED = False
+if UPDATER_ENABLED:
+    try:
+        from auto_update import register_auto_update, start_auto_update_thread
+        register_auto_update(app, BASE_DIR, login_required)
+        AUTO_UPDATE_ENABLED = True
+    except ImportError:
+        print("자동 업데이트 꺼짐: auto_update.py가 없습니다.")
+    except Exception as _auto_update_error:
+        print(f"자동 업데이트 꺼짐: {type(_auto_update_error).__name__}")
+
 
 
 KST = timezone(timedelta(hours=9))
@@ -6928,6 +6941,14 @@ if __name__ == "__main__":
     if UPDATER_ENABLED:
         _supervised = os.environ.get("HOGUDA_SUPERVISED") == "1"
         print("코드 업데이트(/admin/update): 켜짐" + (" (자동 재시작 연결됨)" if _supervised else " (run_dashboard.py로 켜면 자동 재시작)"))
+    if AUTO_UPDATE_ENABLED:
+        try:
+            from auto_update import load_settings as _au_settings
+            _au = _au_settings(BASE_DIR)
+            start_auto_update_thread(BASE_DIR)
+            print("자동 업데이트: " + (f"켜짐 (매일 {_au['hour']:02d}:00)" if _au["enabled"] else "꺼짐 (/admin/update 에서 켤 수 있어요)"))
+        except Exception as _e:
+            print(f"자동 업데이트 시작 실패: {type(_e).__name__}")
     setup_nonblocking_logging()  # 콘솔이 막혀도(창 클릭/선택 모드 등) 서버가 같이 멈추지 않도록
     serve(
         app,

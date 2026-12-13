@@ -37,4 +37,6 @@ deploy_state.json
 update_pending.json
 update_last_error.json
 update_log.txt
+auto_update.json
+auto_update_state.json
 *.upd-tmp
