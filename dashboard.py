@@ -844,6 +844,35 @@ TEMPLATE = """
   [data-theme="dark"] .pace-card[data-level="quiet"], [data-theme="dark"] .pace-card[data-level="unknown"],
   [data-theme="dark"] .pace-card[data-level="stale"], [data-theme="dark"] .pace-card[data-level="loading"] {
     --lv-bar: #6b7280; --lv-bg: #2a2a3e; --lv-fg: #b8b8c4; }
+  .usual-line[data-level="fast"], .usual-line[data-level="normal"], .usual-line[data-level="ok"] {
+    --lv-bar: #03c75a; --lv-bg: #e6f7ed; --lv-fg: #047a38; }
+  .usual-line[data-level="slow"], .usual-line[data-level="notice"] {
+    --lv-bar: #f0a500; --lv-bg: #fff4d6; --lv-fg: #8a5a00; }
+  .usual-line[data-level="very_slow"], .usual-line[data-level="alert"] {
+    --lv-bar: #e0475a; --lv-bg: #ffe1e5; --lv-fg: #b3202f; }
+  .usual-line[data-level="quiet"], .usual-line[data-level="unknown"], .usual-line[data-level="stale"], .usual-line[data-level="loading"] {
+    --lv-bar: #9aa0a6; --lv-bg: #eceff1; --lv-fg: #4b5359; }
+  [data-theme="dark"] .usual-line[data-level="fast"], [data-theme="dark"] .usual-line[data-level="normal"], [data-theme="dark"] .usual-line[data-level="ok"] {
+    --lv-bar: #4ade80; --lv-bg: rgba(3,199,90,0.18); --lv-fg: #6ee7a0; }
+  [data-theme="dark"] .usual-line[data-level="slow"], [data-theme="dark"] .usual-line[data-level="notice"] {
+    --lv-bar: #fbbf24; --lv-bg: rgba(251,191,36,0.16); --lv-fg: #fcd34d; }
+  [data-theme="dark"] .usual-line[data-level="very_slow"], [data-theme="dark"] .usual-line[data-level="alert"] {
+    --lv-bar: #ff6b7d; --lv-bg: rgba(224,71,90,0.2); --lv-fg: #ff9aa6; }
+  [data-theme="dark"] .usual-line[data-level="quiet"], [data-theme="dark"] .usual-line[data-level="unknown"],
+  [data-theme="dark"] .usual-line[data-level="stale"], [data-theme="dark"] .usual-line[data-level="loading"] {
+    --lv-bar: #6b7280; --lv-bg: #2a2a3e; --lv-fg: #b8b8c4; }
+  .usual-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0 0 10px; font-size: 13px;
+                color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .usual-line .usual-text { line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
+  .usual-note { margin: -4px 0 10px; font-size: 12px; color: var(--text-faint); line-height: 1.5; }
+  .usual-note:empty { display: none; }
+  .hot-list { list-style: none; margin: 6px 0 0; padding: 0; }
+  .hot-list li { padding: 8px 0; border-top: 1px solid var(--border-light); }
+  .hot-list li:first-child { border-top: 0; padding-top: 2px; }
+  .hot-list li.hot-name { font-size: 15px; font-weight: 600; padding: 2px 0 0; border-top: 0; }
+  .hot-name { font-size: 16px; font-weight: 700; color: var(--text-primary); word-break: keep-all; overflow-wrap: break-word; }
+  .hot-meta { margin-top: 2px; font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; line-height: 1.5; }
+  .hot-meta b { color: var(--lv-fg, var(--text-primary)); font-weight: 700; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
   .card.forecast { flex: 0 1 260px; min-width: 240px; max-width: 280px; }
   .card.forecast {
@@ -1298,6 +1327,11 @@ TEMPLATE = """
   {% if page == 'today' %}
   <section>
     <h2>{{ period_label }} 시간대별 매출/환불</h2>
+    <div class="usual-line" id="usualLine" data-level="loading">
+      <span class="pace-badge"><span class="pace-dot" aria-hidden="true"></span><span id="usualBadge">불러오는 중…</span></span>
+      <span class="usual-text" id="usualText"></span>
+    </div>
+    <div class="usual-note" id="usualNote"></div>
     <div class="chart-box chart-box-timeline">
       <canvas id="hourlyChart"></canvas>
     </div>
@@ -1429,6 +1463,15 @@ TEMPLATE = """
         <div class="pace-main" id="gapMain">-</div>
         <div class="pace-sub" id="gapSub"></div>
         <div class="pace-hint" id="gapHint"></div>
+      </div>
+      <div class="pace-card" id="hotCard" data-level="loading">
+        <div class="pace-head">
+          <span class="pace-badge"><span class="pace-dot" aria-hidden="true"></span><span id="hotBadge">불러오는 중…</span></span>
+          <span class="pace-title">지금 뜨는 기종 (최근 60분 주문 건수)</span>
+        </div>
+        <ul class="hot-list" id="hotList"></ul>
+        <div class="pace-sub" id="hotSub"></div>
+        <div class="pace-hint" id="hotHint"></div>
       </div>
     </div>
     <div class="sr-only" role="status" aria-live="polite" id="paceLive"></div>
@@ -1771,6 +1814,35 @@ TEMPLATE = """
               fill: false,
               yAxisID: 'y',
               order: 6,
+            },
+            {
+              // 평소 범위 띠 (위쪽 경계). 아래쪽 경계(바로 다음 데이터셋)와의 사이를 칠함. 서버가 값을 못 주면 비어 있어 아무것도 안 그려짐
+              type: 'line',
+              label: '평소 범위 (같은 요일 최근 4번)',
+              data: [],
+              borderColor: 'rgba(123, 102, 217, 0.4)',
+              backgroundColor: 'rgba(123, 102, 217, 0.16)',    // 범례 칸 색 (띠 색과 같게)
+              borderWidth: 1,
+              pointRadius: 0,
+              pointHoverRadius: 0,
+              tension: 0.3,
+              fill: false,
+              yAxisID: 'y',
+              order: 20,
+            },
+            {
+              type: 'line',
+              label: '평소 범위 하한',
+              data: [],
+              borderColor: 'rgba(123, 102, 217, 0.4)',
+              backgroundColor: 'rgba(123, 102, 217, 0.16)',
+              borderWidth: 1,
+              pointRadius: 0,
+              pointHoverRadius: 0,
+              tension: 0.3,
+              fill: '-1',
+              yAxisID: 'y',
+              order: 21,
             }
           ]
         },
@@ -1790,10 +1862,36 @@ TEMPLATE = """
             }
           },
           plugins: {
-            legend: { position: 'top', labels: { color: getChartThemeColors().legend } },
+            legend: {
+              position: 'top',
+              labels: {
+                color: getChartThemeColors().legend,
+                filter: (item) => item.datasetIndex !== 7,    // 띠는 범례에 한 줄로만 표시
+              },
+              onClick: function (e, item, legend) {
+                const ch = legend.chart;
+                if (item.datasetIndex === 6) {                // 띠를 켜고 끌 때는 위·아래 경계를 함께
+                  const show = !ch.isDatasetVisible(6);
+                  ch.setDatasetVisibility(6, show);
+                  ch.setDatasetVisibility(7, show);
+                  ch.update();
+                  return;
+                }
+                Chart.defaults.plugins.legend.onClick.call(this, e, item, legend);
+              }
+            },
             tooltip: {
+              filter: (item) => item.datasetIndex !== 7,
               callbacks: {
-                label: (ctx) => ctx.dataset.label + ': ' + formatCompactWonPlain(ctx.parsed.y),
+                label: (ctx) => {
+                  if (ctx.datasetIndex === 6) {
+                    const lowSet = ctx.chart.data.datasets[7].data;
+                    const lo = lowSet ? lowSet[ctx.dataIndex] : null;
+                    if (lo === null || lo === undefined) return ctx.dataset.label;
+                    return '평소 범위: ' + formatCompactWonPlain(lo) + ' ~ ' + formatCompactWonPlain(ctx.parsed.y);
+                  }
+                  return ctx.dataset.label + ': ' + formatCompactWonPlain(ctx.parsed.y);
+                },
                 labelTextColor: (ctx) => ctx.dataset.label.includes('환불') ? '#f8b4c4' : '#ffffff'
               }
             }
@@ -2325,6 +2423,117 @@ TEMPLATE = """
         chart.data.datasets[4].hourlyValues = revenueCompare.map(d => d.revenue); // {비교일} 시간당 매출 (라벨용)
         chart.data.datasets[5].data = cancelCompare.map(d => d.cumulative);      // {비교일} 누적 취소
         chart.update();
+      }
+
+      // ===== 평소 범위 띠 + 한 줄 판단 (오늘 화면) =====
+      function updateUsualRange(u) {
+        const lineEl = document.getElementById('usualLine');
+        if (!lineEl) return;
+        const chart = window.hourlyChartInstance;
+        if (!u) {
+          setCardLevel('usualLine', 'unknown');
+          setText('usualBadge', '계산 불가');
+          setText('usualText', '평소 범위를 계산하지 못했어요. 다른 화면은 정상이에요.');
+          setText('usualNote', '');
+          if (chart) { chart.data.datasets[6].data = []; chart.data.datasets[7].data = []; chart.update('none'); }
+          return;
+        }
+        if (chart) {
+          const band = u.band || [];
+          chart.data.datasets[6].data = band.map(b => b.high);
+          chart.data.datasets[7].data = band.map(b => b.low);
+          chart.data.datasets[6].label = '평소 범위 (같은 요일 최근 ' + (u.n_days || 4) + '번)';
+          chart.update('none');
+        }
+        setCardLevel('usualLine', u.level);
+        setText('usualBadge', u.label);
+        let text = '';
+        if (u.state === 'unknown') {
+          text = '같은 요일 기록이 3번 이상 쌓이면 표시돼요.';
+        } else if (u.state === 'early') {
+          text = '아직 하루 매출이 거의 쌓이지 않아 비교하지 않아요. (평소 이 시각엔 하루의 ' + u.share_pct + '%)';
+        } else {
+          text = '지금까지 ' + compactWonText(u.today_cum) + ' · 평소 ' + compactWonText(u.low) + ' ~ ' + compactWonText(u.high);
+          if (u.vs_median_pct !== null && u.vs_median_pct !== undefined) {
+            text += ' (중간값 ' + compactWonText(u.median) + ' 대비 ' + (u.vs_median_pct > 0 ? '+' : '') + u.vs_median_pct + '%)';
+          }
+          if (u.state === 'stale') text = '동기화가 늦어져 판단을 보류했어요. ' + text;
+        }
+        setText('usualText', text);
+        let note = '';
+        if (u.state !== 'unknown') {
+          note = '평소 = 같은 요일 최근 ' + u.n_days + '번의 같은 시각까지 누적 매출 (차트의 연보라 띠). 행사·명절 기간엔 평소와 달라질 수 있어요.';
+          if (u.wide) note += ' 최근 ' + u.n_days + '번의 하루 매출 차이가 커서 띠가 넓어요.';
+        }
+        setText('usualNote', note);
+      }
+
+      // ===== 지금 뜨는 기종 (30분 화면) =====
+      let lastHotNames = null;
+      function updateHotModels(h) {
+        const card = document.getElementById('hotCard');
+        if (!card) return;
+        const list = document.getElementById('hotList');
+        list.textContent = '';
+        if (!h) {
+          setCardLevel('hotCard', 'unknown');
+          setText('hotBadge', '계산 불가');
+          setText('hotSub', '');
+          setText('hotHint', '지금 뜨는 기종을 계산하지 못했어요. 다른 화면은 정상이에요.');
+          return;
+        }
+        let sub = '';
+        let hint = '';
+        if (h.state === 'hot') {
+          setCardLevel('hotCard', 'fast');
+          setText('hotBadge', '평소보다 급증');
+          h.items.forEach((it) => {
+            const li = document.createElement('li');
+            const name = document.createElement('div');
+            name.className = 'hot-name';
+            name.setAttribute('translate', 'no');
+            name.textContent = it.model;
+            const meta = document.createElement('div');
+            meta.className = 'hot-meta';
+            const strong = document.createElement('b');
+            strong.textContent = '최근 ' + h.window_min + '분 ' + it.count + '건';
+            meta.appendChild(strong);
+            meta.appendChild(document.createTextNode(' · 평소 시간당 ' + it.expected + '건 (약 ' + Math.round(it.ratio) + '배)'));
+            li.appendChild(name);
+            li.appendChild(meta);
+            list.appendChild(li);
+          });
+          if (h.more > 0) sub = '그 밖에 ' + h.more + '개 기종도 평소보다 늘었어요.';
+          hint = '재고가 충분한지 확인해 보세요.';
+          const names = h.items.map(it => it.model);
+          if (lastHotNames !== null) {
+            const fresh = names.filter(n => lastHotNames.indexOf(n) < 0);
+            const live = document.getElementById('paceLive');
+            if (fresh.length && live) live.textContent = '지금 뜨는 기종: ' + fresh.join(', ');
+          }
+          lastHotNames = names;
+        } else if (h.state === 'calm') {
+          setCardLevel('hotCard', 'quiet');
+          setText('hotBadge', '평소 수준');
+          const calm = document.createElement('li');
+          calm.className = 'hot-name';
+          calm.textContent = '지금은 평소보다 눈에 띄게 늘어난 기종이 없어요.';
+          list.appendChild(calm);
+          if (h.top && h.top.length) {
+            sub = '최근 ' + h.window_min + '분 많이 팔린 기종: ' + h.top.map(t => t.model + ' ' + t.count + '건').join(' · ');
+          }
+          lastHotNames = [];
+        } else if (h.state === 'stale') {
+          setCardLevel('hotCard', 'stale');
+          setText('hotBadge', '동기화 지연');
+          hint = '마지막 동기화가 늦어져서 판단을 보류했어요.';
+        } else {
+          setCardLevel('hotCard', 'unknown');
+          setText('hotBadge', '비교 자료 부족');
+          hint = '기록이 일주일 이상 쌓이면 표시돼요.';
+        }
+        setText('hotSub', sub);
+        setText('hotHint', hint);
       }
 
       function updateMinuteChart(chart, minuteData) {
@@ -2972,6 +3181,7 @@ TEMPLATE = """
             updateVisitorHourlyChart(window.visitorHourlyChartInstance, data.visitor_hourly, data.compare_visitor_hourly);
             updateNewReturningBar(data.new_returning);
             safeUpdate(() => updateForecast(data.day_forecast));
+            safeUpdate(() => updateUsualRange(data.usual_range));
             safeUpdate(() => updateInflowStats(data.inflow_stats, COMPARE_SHORT_LABEL));
             syncVisitorChartHeight();
           } else if (PAGE === 'recent') {
@@ -2992,6 +3202,7 @@ TEMPLATE = """
             updateNewReturningBar(data.new_returning);
             safeUpdate(() => updateSalesPace(data.sales_pace));
             safeUpdate(() => updateLastPayment(data.last_payment));
+            safeUpdate(() => updateHotModels(data.hot_models));
             safeUpdate(() => handleNewOrders(data.new_orders));
           }
       }
@@ -6028,6 +6239,213 @@ def get_day_end_forecast(now):
     return result
 
 
+# ---- 평소 범위 띠 (오늘 화면 시간대별 차트) / 지금 뜨는 기종 (30분 화면) 설정 ----
+USUAL_MARGIN = 0.15          # 같은 요일 최근 4번의 최저~최고에 더하는 여유 (과거 두 달 시험에서 실제 값이 범위 안에 든 비율 약 88%)
+USUAL_MIN_SHARE = 0.05       # 평소 이 시각까지 하루 매출의 5%가 쌓이기 전에는 '높다/낮다' 판단을 하지 않음
+USUAL_WIDE_RATIO = 1.5       # 비교한 날들의 하루 매출이 최저 대비 이 배수 넘게 벌어지면 '편차가 커요' 표시
+HOT_WINDOW_MIN = 60          # 지금 뜨는 기종: 최근 이 시간(분)의 기종별 주문 건수를 봄
+HOT_BASE_DAYS = 28           # 평소 기준 = 지난 28일의 같은 시각대
+HOT_RECENT_DAYS = 7          # 최근 7일이 더 높으면 그쪽을 평소로 봄 (요즘 원래 잘 팔리는 기종을 계속 '급증'으로 띄우지 않기 위해)
+HOT_SMOOTH_MIN = 60          # 같은 시각대 앞뒤로 이만큼(분) 넓혀서 평균 (표본이 작아 들쭉날쭉한 것을 줄임)
+HOT_MIN_COUNT = 3            # 최근 60분에 이 건수 이상이어야 후보
+HOT_MIN_RATIO = 3.0          # 평소 시간당 건수의 이 배수 이상이어야 후보
+HOT_MAX_P = 0.001            # 평소대로라면 이만큼 몰릴 확률이 0.1% 미만일 때만 표시 (과거 4주 시험: 하루 평균 약 0.3번)
+HOT_RATE_FLOOR = 0.2         # 평소 시간당 건수가 이보다 작은 기종은 0.2건으로 계산 (거의 안 팔리던 기종의 우연한 몰림 방지)
+HOT_MIN_BASE_DAYS = 7        # 평소 기준으로 쓸 날이 이 일수보다 적으면 판단 안 함
+HOT_MAX_SHOW = 3
+
+
+def get_usual_range(now, sync_age_min):
+    """[오늘 화면] '평소 범위' 띠 + 지금까지 매출이 평소보다 높은지/낮은지 한 줄 판단.
+    평소 = 같은 요일 최근 4번(마감 예상과 같은 기준). 시간대별 누적 매출의 중간값과 (최저~최고 + 여유) 범위를 줍니다."""
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    offset = now - today_start
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        today_cum = _range_stats(cur, today_start, now)[1]
+        first_full = _first_full_day(cur)
+        days = []
+        for k in range(1, 9):
+            ds = today_start - timedelta(days=7 * k)
+            if first_full is None or ds < first_full:
+                break
+            cur.execute(
+                f"""
+                SELECT CAST(substr(payment_date, 12, 2) AS INTEGER), COALESCE(SUM({ADJUSTED_AMOUNT_SQL}), 0)
+                FROM product_orders WHERE payment_date >= ? AND payment_date < ?
+                GROUP BY 1
+                """,
+                (ds.strftime(FMT), (ds + timedelta(days=1)).strftime(FMT)),
+            )
+            by_hour = {h: v for h, v in cur.fetchall() if h is not None}
+            total = sum(by_hour.values())
+            if total <= 0:
+                continue
+            cum_now = _range_stats(cur, ds, ds + offset)[1]
+            days.append((by_hour, total, cum_now))
+            if len(days) >= PACE_WEEKS:
+                break
+    finally:
+        conn.close()
+
+    result = {
+        "state": "unknown", "level": "unknown", "label": "비교 자료 부족", "n_days": len(days),
+        "band": [], "today_cum": today_cum, "low": None, "high": None, "median": None, "vs_median_pct": None,
+        "share_pct": None, "wide": False, "stale": False,
+    }
+    if len(days) < 3:
+        return result
+
+    def margin_range(values):
+        return (int(round(min(values) * (1 - USUAL_MARGIN))), int(round(max(values) * (1 + USUAL_MARGIN))),
+                int(round(_median(values))))
+
+    # 차트 띠: 0~23시 각 시각 '끝'까지의 누적 매출
+    band = []
+    run = [0] * len(days)
+    for h in range(24):
+        for i, (by_hour, _, _) in enumerate(days):
+            run[i] += by_hour.get(h, 0)
+        lo, hi, med = margin_range(run)
+        band.append({"hour": h, "low": lo, "high": hi, "median": med})
+    result["band"] = band
+
+    totals = [t for _, t, _ in days]
+    result["wide"] = min(totals) > 0 and max(totals) / min(totals) > USUAL_WIDE_RATIO
+
+    shares = [c / t for _, t, c in days]
+    median_share = _median(shares)
+    result["share_pct"] = int(round(median_share * 100))
+    if median_share < USUAL_MIN_SHARE:
+        result.update(state="early", level="quiet", label="아직 비교 전")
+        return result
+    lo, hi, med = margin_range([c for _, _, c in days])
+    result.update(low=lo, high=hi, median=med)
+    if med > 0:
+        result["vs_median_pct"] = int(round((today_cum - med) / med * 100))
+    if sync_age_min is not None and sync_age_min > SYNC_STALE_MINUTES:
+        result.update(state="stale", level="stale", label="동기화 지연", stale=True)
+        return result
+    if today_cum > hi:
+        result.update(state="above", level="ok", label="평소보다 높아요")
+    elif today_cum < lo:
+        result.update(state="below", level="notice", label="평소보다 낮아요")
+    else:
+        result.update(state="within", level="normal", label="평소 범위 안")
+    return result
+
+
+def _poisson_tail(k, lam):
+    """평균 lam인 포아송에서 k건 이상 나올 확률."""
+    if lam <= 0:
+        return 0.0
+    term = math.exp(-lam)
+    below = 0.0
+    for i in range(int(k)):
+        below += term
+        term *= lam / (i + 1)
+    return max(0.0, 1.0 - below)
+
+
+def get_hot_models(now, sync_age_min):
+    """[최근 30분 화면] 지금 뜨는 기종.
+    최근 60분 기종별 주문 건수(같은 주문번호는 1건)를, 지난 28일 같은 시각대의 시간당 평균과 비교해서
+    '평소엔 거의 없는 몰림'만 골라냅니다. 건수·배수·우연일 확률 세 조건을 모두 넘어야 표시합니다."""
+    window = HOT_WINDOW_MIN
+    smooth = HOT_SMOOTH_MIN
+    span_start = now - timedelta(days=HOT_BASE_DAYS) - timedelta(minutes=window + smooth)
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        first_full = _first_full_day(cur)
+        cur.execute(
+            """
+            SELECT payment_date, model_name, order_id
+            FROM product_orders
+            WHERE payment_date >= ? AND payment_date <= ? AND model_name IS NOT NULL AND model_name <> ''
+            """,
+            (span_start.strftime(FMT), now.strftime(FMT)),
+        )
+        rows = cur.fetchall()
+    finally:
+        conn.close()
+
+    valid_days = [b for b in range(1, HOT_BASE_DAYS + 1)
+                  if first_full is not None and now - timedelta(days=b) - timedelta(minutes=window + smooth) >= first_full]
+    valid_set = set(valid_days)
+    n_days = len(valid_days)
+    result = {
+        "state": "unknown", "items": [], "top": [], "more": 0, "window_min": window, "base_days": n_days,
+        "as_of": now.strftime("%H:%M"),
+    }
+    if n_days < HOT_MIN_BASE_DAYS:
+        return result
+    if sync_age_min is not None and sync_age_min > SYNC_STALE_MINUTES:
+        result["state"] = "stale"
+        return result
+
+    now_abs = now.toordinal() * 1440 + now.hour * 60 + now.minute + now.second / 60.0
+    day_cache = {}
+    cur_orders = {}      # 모델 -> 최근 60분 주문번호 집합
+    base28 = {}          # 모델 -> 지난 28일 같은 시각대 주문 건수
+    base7 = {}
+    seen_base = set()
+    for payment_date, model, order_id in rows:
+        text = str(payment_date)
+        ordinal = day_cache.get(text[:10])
+        if ordinal is None:
+            try:
+                ordinal = datetime.strptime(text[:10], "%Y-%m-%d").toordinal()
+            except ValueError:
+                continue
+            day_cache[text[:10]] = ordinal
+        try:
+            minute_abs = ordinal * 1440 + int(text[11:13]) * 60 + int(text[14:16]) + int(text[17:19]) / 60.0
+        except ValueError:
+            continue
+        delta = now_abs - minute_abs            # 지금으로부터 몇 분 전인지
+        if 0 <= delta <= window:
+            cur_orders.setdefault(model, set()).add(order_id)
+            continue
+        b = int((delta + smooth) // 1440)       # 며칠 전 같은 시각대인지 (기준 구간 = 같은 시각 60분 + 앞뒤 smooth분)
+        if b < 1 or b > HOT_BASE_DAYS or b not in valid_set:
+            continue
+        if not (b * 1440 - smooth <= delta <= b * 1440 + window + smooth):
+            continue
+        key = (model, order_id, b)
+        if key in seen_base:
+            continue
+        seen_base.add(key)
+        base28[model] = base28.get(model, 0) + 1
+        if b <= HOT_RECENT_DAYS:
+            base7[model] = base7.get(model, 0) + 1
+
+    hours_per_day = (window + 2 * smooth) / 60.0
+    recent_days = min(HOT_RECENT_DAYS, max(1, sum(1 for b in valid_days if b <= HOT_RECENT_DAYS)))
+    flagged = []
+    for model, orders in cur_orders.items():
+        k = len(orders)
+        if k < HOT_MIN_COUNT:
+            continue
+        rate28 = base28.get(model, 0) / n_days / hours_per_day
+        rate7 = base7.get(model, 0) / recent_days / hours_per_day
+        lam = max(rate28, rate7, HOT_RATE_FLOOR)
+        if k < HOT_MIN_RATIO * lam:
+            continue
+        p = _poisson_tail(k, lam)
+        if p >= HOT_MAX_P:
+            continue
+        flagged.append({"model": model, "count": k, "expected": round(lam, 1), "ratio": round(k / lam, 1), "p": p})
+    flagged.sort(key=lambda x: (x["p"], -x["count"]))
+    result["more"] = max(0, len(flagged) - HOT_MAX_SHOW)
+    result["items"] = [{k: v for k, v in f.items() if k != "p"} for f in flagged[:HOT_MAX_SHOW]]
+    result["state"] = "hot" if flagged else "calm"
+    top = sorted(((m, len(o)) for m, o in cur_orders.items()), key=lambda x: (-x[1], x[0]))[:HOT_MAX_SHOW]
+    result["top"] = [{"model": m, "count": c} for m, c in top if c >= 2]
+    return result
+
+
 def get_inflow_order_stats(start_iso, end_iso, compare_start_iso, compare_end_iso, limit=10):
     """[오늘 화면] 유입경로별 주문 건수·매출·건당 금액 (+ 비교일의 건당 금액).
     경로 이름은 유입경로 차트와 같은 기준(COALESCE(inflow_path, '(알 수 없음)'))입니다.
@@ -6213,6 +6631,8 @@ def get_live_snapshot(
         result["compare_visitor_hourly"] = get_hourly_visitor_breakdown(compare_target_date, 23)
         result["new_returning"] = get_new_vs_returning(start_iso, end_iso)
         result["day_forecast"] = _safe_insight("마감 예상", get_day_end_forecast, now)
+        today_sync_age = _safe_insight("동기화 시각", get_sync_age_minutes, now)
+        result["usual_range"] = _safe_insight("평소 범위", get_usual_range, now, today_sync_age)
         result["inflow_stats"] = _safe_insight(
             "유입경로 건수", get_inflow_order_stats, start_iso, end_iso, compare_start_str, compare_end_str
         )
@@ -6244,6 +6664,7 @@ def get_live_snapshot(
         result["sales_pace"] = _safe_insight("판매 속도", get_sales_pace, now, sync_age_min)
         result["last_payment"] = _safe_insight("마지막 결제", get_last_payment_status, now, sync_age_min)
         result["new_orders"] = _safe_insight("새 주문 알림", get_new_order_feed, now)
+        result["hot_models"] = _safe_insight("지금 뜨는 기종", get_hot_models, now, sync_age_min)
 
     return result
 
