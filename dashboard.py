@@ -873,6 +873,30 @@ TEMPLATE = """
   .hot-name { font-size: 16px; font-weight: 700; color: var(--text-primary); word-break: keep-all; overflow-wrap: break-word; }
   .hot-meta { margin-top: 2px; font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; line-height: 1.5; }
   .hot-meta b { color: var(--lv-fg, var(--text-primary)); font-weight: 700; }
+  .pace-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12px; }
+  .pace-now { font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; line-height: 1.5; }
+  .pace-foot { margin-top: 8px; font-size: 12px; color: var(--text-faint); line-height: 1.5; }
+  /* 휴대폰: 카드를 낮게 - 여백·글자를 줄이고, 지금 상태가 좋을 때(초록)는 풀어쓴 안내 문장을 숨김 (배지와 같은 말이라서) */
+  @media (max-width: 640px) {
+    .pace-grid { gap: 8px; }
+    .pace-card { padding: 10px 12px; border-left-width: 4px; border-radius: 10px; }
+    .pace-head { gap: 4px 8px; margin-bottom: 2px; }
+    .pace-title { font-size: 12px; }
+    .pace-badge { padding: 2px 8px; font-size: 12px; }
+    .pace-main { font-size: 22px; line-height: 1.3; }
+    .pace-now { font-size: 13px; }
+    .pace-sub { margin-top: 1px; font-size: 12px; line-height: 1.45; }
+    #gapSub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .pace-hint { margin-top: 3px; font-size: 12px; line-height: 1.45; }
+    .pace-card[data-level="fast"] .pace-hint, .pace-card[data-level="normal"] .pace-hint, .pace-card[data-level="ok"] .pace-hint { display: none; }
+    .hot-list { margin-top: 2px; }
+    .hot-list li { padding: 5px 0; }
+    .hot-list li:first-child { padding-top: 1px; }
+    .hot-name { font-size: 15px; }
+    .hot-list li.hot-name { font-size: 14px; padding: 1px 0 0; }
+    .hot-meta { font-size: 12px; }
+    .pace-foot { margin-top: 6px; font-size: 11.5px; }
+  }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
   .card.forecast { flex: 0 1 260px; min-width: 240px; max-width: 280px; }
   .card.forecast {
@@ -1449,9 +1473,9 @@ TEMPLATE = """
       <div class="pace-card" id="paceCard" data-level="loading">
         <div class="pace-head">
           <span class="pace-badge"><span class="pace-dot" aria-hidden="true"></span><span id="paceBadge">불러오는 중…</span></span>
-          <span class="pace-title">최근 30분 판매 속도 (결제 건수 기준)</span>
+          <span class="pace-title">최근 30분 판매 속도</span>
         </div>
-        <div class="pace-main" id="paceMain">-</div>
+        <div class="pace-row"><div class="pace-main" id="paceMain">-</div><div class="pace-now" id="paceNow"></div></div>
         <div class="pace-sub" id="paceSub"></div>
         <div class="pace-hint" id="paceHint"></div>
       </div>
@@ -1460,20 +1484,21 @@ TEMPLATE = """
           <span class="pace-badge"><span class="pace-dot" aria-hidden="true"></span><span id="gapBadge">불러오는 중…</span></span>
           <span class="pace-title">마지막 결제 후 경과 시간</span>
         </div>
-        <div class="pace-main" id="gapMain">-</div>
+        <div class="pace-row"><div class="pace-main" id="gapMain">-</div><div class="pace-now" id="gapNow"></div></div>
         <div class="pace-sub" id="gapSub"></div>
         <div class="pace-hint" id="gapHint"></div>
       </div>
       <div class="pace-card" id="hotCard" data-level="loading">
         <div class="pace-head">
           <span class="pace-badge"><span class="pace-dot" aria-hidden="true"></span><span id="hotBadge">불러오는 중…</span></span>
-          <span class="pace-title">지금 뜨는 기종 (최근 60분 주문 건수)</span>
+          <span class="pace-title">지금 뜨는 기종 (최근 60분)</span>
         </div>
         <ul class="hot-list" id="hotList"></ul>
         <div class="pace-sub" id="hotSub"></div>
         <div class="pace-hint" id="hotHint"></div>
       </div>
     </div>
+    <div class="pace-foot" id="paceFoot">평소 = 지난 4주 같은 요일·같은 시각의 30분 중간값. 뜨는 기종은 지난 28일 같은 시각대와 비교해요.</div>
     <div class="sr-only" role="status" aria-live="polite" id="paceLive"></div>
   </section>
   {% endif %}
@@ -2776,6 +2801,7 @@ TEMPLATE = """
           setCardLevel('paceCard', 'unknown');
           setText('paceBadge', '계산 불가');
           setText('paceMain', '-');
+          setText('paceNow', '');
           setText('paceSub', '');
           setText('paceHint', '판매 속도를 계산하지 못했어요. 다른 화면은 정상이에요.');
           return;
@@ -2783,12 +2809,13 @@ TEMPLATE = """
         setCardLevel('paceCard', p.level);
         setText('paceBadge', p.label);
         setText('paceMain', p.ratio_pct === null ? '-' : ('평소의 ' + p.ratio_pct + '%'));
-        let sub = '최근 30분 ' + p.cur_count.toLocaleString() + '건 · ' + p.cur_amount.toLocaleString() + '원';
+        setText('paceNow', '최근 30분 ' + p.cur_count.toLocaleString() + '건 · ' + p.cur_amount.toLocaleString() + '원');
+        let sub = '';
         if (p.base_count !== null && p.base_amount !== null) {
-          sub += '\\n평소 약 ' + p.base_count + '건 · ' + p.base_amount.toLocaleString() + '원 (지난 ' + p.weeks + '주 같은 요일·같은 시각의 30분, 중간값)';
+          sub = '평소 약 ' + p.base_count + '건 · ' + p.base_amount.toLocaleString() + '원';
         }
-        const subEl = document.getElementById('paceSub');
-        if (subEl) { subEl.style.whiteSpace = 'pre-line'; setText('paceSub', sub); }
+        setText('paceSub', sub);
+        if (p.weeks) setText('paceFoot', '평소 = 지난 ' + p.weeks + '주 같은 요일·같은 시각의 30분 중간값. 뜨는 기종은 지난 28일 같은 시각대와 비교해요.');
         setText('paceHint', p.hint || '');
         announceLevel('pace', '판매 속도 ' + p.label, p.level);
       }
@@ -2800,6 +2827,7 @@ TEMPLATE = """
           setCardLevel('gapCard', 'unknown');
           setText('gapBadge', '계산 불가');
           setText('gapMain', '-');
+          setText('gapNow', '');
           setText('gapSub', '');
           setText('gapHint', '마지막 결제 시각을 계산하지 못했어요. 다른 화면은 정상이에요.');
           return;
@@ -2812,10 +2840,10 @@ TEMPLATE = """
           if (g.elapsed_seconds === null) mainEl.textContent = '-';
           else renderGapElapsed();
         }
-        let sub = '마지막 결제 ' + g.last_time_label;
-        if (g.product_name) sub += ' · ' + g.amount.toLocaleString() + '원\\n' + g.product_name;
-        const subEl = document.getElementById('gapSub');
-        if (subEl) { subEl.style.whiteSpace = 'pre-line'; setText('gapSub', sub); }
+        let now = '마지막 결제 ' + g.last_time_label;
+        if (g.product_name) now += ' · ' + g.amount.toLocaleString() + '원';
+        setText('gapNow', now);
+        setText('gapSub', g.product_name || '');
         setText('gapHint', g.hint || '');
         announceLevel('gap', '무판매 ' + g.label, g.level);
       }
