@@ -381,6 +381,15 @@ if UPDATER_ENABLED:
     except Exception as _auto_update_error:
         print(f"자동 업데이트 꺼짐: {type(_auto_update_error).__name__}")
 
+# 모바일 좌우 밀기로 상단 메뉴 이동 (tab_swipe.py). 파일이 없거나 오류가 나도 대시보드는 그대로 동작.
+try:
+    from tab_swipe import register_tab_swipe
+    register_tab_swipe(app)
+except ImportError:
+    print("모바일 밀어서 이동 꺼짐: tab_swipe.py가 없습니다.")
+except Exception as _tab_swipe_error:
+    print(f"모바일 밀어서 이동 꺼짐: {type(_tab_swipe_error).__name__}")
+
 
 
 KST = timezone(timedelta(hours=9))
@@ -1051,7 +1060,7 @@ TEMPLATE = """
       font-size: 12px;
     }
     .nav-row { gap: 6px; margin-bottom: 16px; }
-    .top-tab-bar { margin: -12px -12px 16px -12px; }
+    body .top-tab-bar { margin: -12px -12px 16px -12px; }
     .cards { gap: 10px; margin-bottom: 20px; }
     .card { min-width: 0; flex: 1 1 calc(50% - 5px); padding: 14px 16px; }
     .card.forecast { flex: 1 1 100%; max-width: none; }
@@ -3534,6 +3543,8 @@ SALES_STATS_TEMPLATE = """
     .controls, .category-tabs { gap: 6px; }
     .date-btn, .compare-toggle a, .category-tab { padding: 6px 10px; font-size: 12px; }
     th, td { padding: 8px 8px; font-size: 12px; }
+    .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border-radius: 12px; box-shadow: var(--card-shadow); }
+    .table-scroll table { box-shadow: none; border-radius: 0; }
   }
 
   /* 상단 탭 바 - 오늘/최근30분/요약/판매량 통계 페이지 이동을 모든 페이지에서
@@ -4053,7 +4064,7 @@ SUMMARY_TEMPLATE = """{% macro cmp_badges(c) %}<div class="compare-group">
     .card { min-width: 0; flex: 1 1 calc(50% - 8px); padding: 14px 16px; }
     .card .value { font-size: 19px; }
     .chart-wrap { height: 260px; }
-    .top-tab-bar { margin: -12px -12px 16px -12px; }
+    body .top-tab-bar { margin: -12px -12px 16px -12px; }
   }
 
   /* 상단 탭 바 - 오늘/최근30분/요약/판매량 통계 페이지 이동을 모든 페이지에서
