@@ -15,6 +15,7 @@
 
 사용법 (서버 PC, 관리자 권한 명령 프롬프트)
   venv\\Scripts\\python ad_collector.py setup          처음 한 번: 키 입력·저장 + 예약 작업 등록 + 첫 수집
+  venv\\Scripts\\python ad_collector.py setup --visible  붙여넣기가 잘 안 될 때: 입력값이 보이는 방식으로 설정
   venv\\Scripts\\python ad_collector.py status         수집 상태와 쌓인 숫자 요약
   venv\\Scripts\\python ad_collector.py backfill 14    과거 14일치 채우기 (선택, 최대 90일)
   venv\\Scripts\\python ad_collector.py auto           (예약 작업이 매시 45분에 실행) 시간별 수집 + 하루 한 번 보정
@@ -80,7 +81,11 @@ class CollectError(Exception):
 
 
 class AuthError(CollectError):
-    """키가 거절됨."""
+    """키가 거절됨. body 는 서버가 돌려준 응답(키 값은 들어 있지 않음)."""
+
+    def __init__(self, msg, body=None):
+        CollectError.__init__(self, msg)
+        self.body = body
 
 
 # ---------------------------------------------------------------- 기본 도구
@@ -387,7 +392,7 @@ class Api:
                 continue
             if status in (401, 403):
                 raise AuthError("키가 거절됐습니다(응답 %s). 고객 ID·액세스라이선스·비밀키를 확인하고 setup 을 다시 실행해 주세요. %s"
-                                % (status, err_text(body)))
+                                % (status, err_text(body)), body)
             _sleep(API_SPACING)
             return status, body
         return status, body
@@ -433,7 +438,10 @@ class Api:
 
 def err_text(body):
     if isinstance(body, dict):
-        return "코드 %s / %s / %s" % (body.get("code"), body.get("title"), body.get("message"))
+        parts = [str(body[k]) for k in ("code", "title", "message", "error") if body.get(k) not in (None, "")]
+        if parts:
+            return "코드/내용: " + " / ".join(parts)
+        return "응답 본문: " + json.dumps(body, ensure_ascii=False)[:300]
     return str(body)[:300]
 
 
@@ -1116,7 +1124,74 @@ def task_info():
 
 
 # ---------------------------------------------------------------- 명령: setup / status 등
-def cmd_setup(no_task=False):
+def clean_value(s, digits_only=False):
+    """붙여넣을 때 섞이는 보이지 않는 문자(공백·줄바꿈·제어문자·너비 없는 공백 등)를 지운다. -> (정리한 값, 지운 개수)"""
+    s = s or ""
+    cleaned = re.sub(r"[^0-9]" if digits_only else r"[^\x21-\x7e]", "", s)
+    return cleaned, len(s) - len(cleaned)
+
+
+def shape_of(v):
+    kinds = []
+    if re.search(r"[0-9]", v):
+        kinds.append("숫자")
+    if re.search(r"[a-z]", v):
+        kinds.append("영문 소문자")
+    if re.search(r"[A-Z]", v):
+        kinds.append("영문 대문자")
+    if re.search(r"[^0-9A-Za-z]", v):
+        kinds.append("기호")
+    return "·".join(kinds) or "없음"
+
+
+def prompt_credentials(visible=False):
+    """고객 ID·액세스라이선스·비밀키를 입력받아 정리하고, 값 대신 길이·형태만 화면에 보여 준다."""
+    out("")
+    out("네이버 검색광고 > 도구 > API 사용 관리 에서 확인한 값을 입력합니다.")
+    if visible:
+        out("※ 보이는 입력 방식입니다. 입력한 값이 화면에 그대로 보입니다. 끝난 뒤 cls 로 화면을 지우고, 이 화면은 채팅에 붙이지 마세요.")
+        reader = input
+    else:
+        out("(액세스라이선스·비밀키는 입력해도 화면에 보이지 않는 것이 정상입니다.")
+        out(" 붙여넣기는 창 안에서 마우스 오른쪽 버튼 → 붙여넣기가 가장 확실합니다. 붙여넣은 뒤 Enter)")
+        reader = getpass.getpass
+    cid, rc = clean_value(input("1) 고객 ID(숫자): "), digits_only=True)
+    key, rk = clean_value(reader("2) 액세스라이선스: "))
+    sec, rs = clean_value(reader("3) 비밀키: "))
+    out("")
+    out("입력 확인 (값은 보여 드리지 않고 길이와 형태만 표시합니다)")
+    out("  1) 고객 ID        : %d자" % len(cid))
+    out("  2) 액세스라이선스 : %d자 (%s)" % (len(key), shape_of(key)))
+    out("  3) 비밀키         : %d자 (%s)" % (len(sec), shape_of(sec)))
+    if rc or rk or rs:
+        out("  ※ 보이지 않는 문자·공백 %d개를 지웠습니다. (붙여넣을 때 섞인 것)" % (rc + rk + rs))
+    if key and len(key) < 20:
+        out("  ※ 액세스라이선스가 너무 짧습니다. 붙여넣기가 일부만 됐거나 제대로 안 됐을 수 있습니다.")
+    if sec and len(sec) < 20:
+        out("  ※ 비밀키가 너무 짧습니다. 붙여넣기가 일부만 됐거나 제대로 안 됐을 수 있습니다.")
+    if key and re.search(r"[^0-9A-Za-z]", key):
+        out("  ※ 액세스라이선스 칸에 기호가 들어 있습니다. 비밀키를 2번 칸에 넣은 것 아닌지 확인해 보세요. (순서가 바뀌었을 수 있음)")
+    if key and key == sec:
+        out("  ※ 2번과 3번에 같은 값이 들어갔습니다.")
+    return cid, key, sec
+
+
+def explain_auth_failure(body):
+    text = json.dumps(body, ensure_ascii=False).upper() if body is not None else ""
+    out("")
+    if "API-KEY" in text:
+        out("서버가 '액세스라이선스' 값을 알아보지 못했습니다. 2번 칸에 들어간 값이 원본과 다른 경우가 가장 흔하고, 고객 ID와 짝이 안 맞아도 같은 응답이 나올 수 있습니다.")
+    elif "SIGNATURE" in text:
+        out("액세스라이선스는 인식됐지만 서명이 맞지 않습니다. 3번 칸(비밀키)이 원본과 다르거나, 서버 컴퓨터 시계가 몇 분 이상 어긋났을 수 있습니다.")
+    out("확인해 볼 것")
+    out("  1. 2번(액세스라이선스)과 3번(비밀키)의 순서가 바뀌지 않았는지")
+    out("  2. 위 '입력 확인'의 길이가 이상하게 짧거나 1~2자는 아닌지 (붙여넣기가 안 먹은 경우)")
+    out("  3. API 사용 관리에서 '재발급'을 한 적이 있다면 이전 값은 더 이상 쓸 수 없습니다")
+    out("  4. 고객 ID 가 그 화면에 표시된 번호와 같은지")
+    out("  5. 붙여넣기가 의심되면:  venv\\Scripts\\python ad_collector.py setup --visible  (값이 보이는 입력 방식)")
+
+
+def cmd_setup(no_task=False, visible=False):
     out("=" * 60)
     out("호구다 검색광고 수집기 설정")
     out("=" * 60)
@@ -1139,22 +1214,36 @@ def cmd_setup(no_task=False):
         ans = input("이미 저장된 키가 있습니다. 새로 입력해서 바꿀까요? (바꾸려면 y 입력, 그냥 Enter 면 기존 키 사용): ").strip().lower()
         reuse = ans not in ("y", "yes")
     try:
-        if reuse:
-            cid, key, sec = load_credentials()
-        else:
+        attempts = 0
+        while True:
+            attempts += 1
+            if reuse:
+                cid, key, sec = load_credentials()
+            else:
+                cid, key, sec = prompt_credentials(visible)
+                if not (cid and key and sec):
+                    out("[중단] 세 값을 모두 입력해야 합니다. (붙여넣기가 안 먹었을 수 있습니다. 'setup --visible' 로 눈으로 보며 입력해 보세요)")
+                    return 2
+            api = Api(cid, key, sec)
             out("")
-            out("네이버 검색광고 > 도구 > API 사용 관리 에서 확인한 값을 입력합니다.")
-            out("(액세스라이선스·비밀키는 입력해도 화면에 보이지 않는 것이 정상입니다. 붙여넣기 후 Enter)")
-            cid = input("1) 고객 ID(숫자): ").strip()
-            key = getpass.getpass("2) 액세스라이선스: ").strip()
-            sec = getpass.getpass("3) 비밀키: ").strip()
-            if not (cid and key and sec):
-                out("[중단] 세 값을 모두 입력해야 합니다.")
-                return 2
-        api = Api(cid, key, sec)
-        out("")
-        out("연결 시험 중… (고객 ID %s)" % mask_id(cid))
-        st, body = api.get("/ncc/campaigns")
+            out("연결 시험 중… (고객 ID %s)" % mask_id(cid))
+            try:
+                st, body = api.get("/ncc/campaigns")
+            except AuthError as e:
+                out("[실패] " + str(e))
+                if reuse:
+                    out("저장된 키가 거절됐습니다. setup 을 다시 실행하고 '새로 입력' 에 y 를 입력해 주세요.")
+                    return 1
+                explain_auth_failure(e.body)
+                if attempts >= 3:
+                    out("[중단] 세 번 모두 거절됐습니다. 위 확인 항목을 살펴본 뒤 다시 실행해 주세요. (아무것도 저장하지 않았습니다)")
+                    return 1
+                again = input("다시 입력할까요? (Enter = 다시 입력, n = 중단): ").strip().lower()
+                if again in ("n", "no"):
+                    out("중단했습니다. 아무것도 저장하지 않았습니다.")
+                    return 1
+                continue
+            break
         if st != 200 or not isinstance(body, list):
             out("[중단] 연결 시험에 실패했습니다. (응답 %s %s)" % (st, err_text(body)))
             return 1
@@ -1271,7 +1360,7 @@ def main(argv):
     if cmd in ("-h", "--help", "help", "도움말"):
         return usage()
     if cmd == "setup":
-        return cmd_setup(no_task="--no-task" in argv)
+        return cmd_setup(no_task="--no-task" in argv, visible="--visible" in argv)
     if cmd == "auto":
         return run_job("auto", lambda a, d, c: job_auto(a, d, c))
     if cmd == "hourly":
