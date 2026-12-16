@@ -40,3 +40,12 @@ update_log.txt
 auto_update.json
 auto_update_state.json
 *.upd-tmp
+
+# ── 광고 수집기가 만드는 파일 (보통 C:\ProgramData\HogudaAd 에 생기지만, 폴더를 바꿔도 올라가지 않게)
+ad_key.dat
+ad_key.dat.tmp
+ad_data.db*
+collector.log*
+status.json
+status.json.tmp
+run.lock*
