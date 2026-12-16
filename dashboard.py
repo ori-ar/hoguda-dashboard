@@ -1072,12 +1072,31 @@ TEMPLATE = """
     .card .count { font-size: 11px; }
     .card.total .sub { font-size: 11px; }
     .compare-badge { font-size: 11px; padding: 2px 8px; }
+    /* 최근 30분 화면: 윗부분 카드를 한 줄에 2장씩 (마지막 1장은 가로 전체).
+       예전 규칙(flex 50%)은 안쪽 여백이 폭에 더해져 2장이 안 들어가 1장씩 쌓였음 -> border-box로 맞춤 */
+    .cards-recent .card { box-sizing: border-box; flex: 0 0 calc(50% - 5px); min-width: 0; padding: 12px; word-break: keep-all; overflow-wrap: anywhere; }
+    .cards-recent .card.visitor-stats { flex-basis: 100%; }
+    /* 보기 좋은 짝: [30분 총매출 | 취소 금액] [이번 시간대 | 현재 시점 누적] [30분 방문자 - 전체 폭] */
+    .cards-recent .card.cancel { order: 2 !important; }
+    .cards-recent .card.currenthour { order: 3 !important; }
+    .cards-recent .card.realtime { order: 4 !important; }
+    .cards-recent .card .label { font-size: 10.5px; }
+    .cards-recent .live-badge.small { font-size: 8.5px; padding: 2px 6px; gap: 3px; margin-left: 4px; }
+    .cards-recent .card .value { font-size: 20px; }
+    .cards-recent .card .value .value-num { font-size: 24px; }
+    .cards-recent .card.total .sub { font-size: 10.5px; }
+    .cards-recent .compare-badge { font-size: 10.5px; padding: 2px 7px; line-height: 1.35; }
     section { margin-bottom: 20px; }
     h2 { font-size: 13px; }
     .chart-box { padding: 12px; }
     th, td { padding: 8px 10px; font-size: 12px; }
     .product-name { max-width: 140px; }
     .chart-box-timeline { height: 340px; }
+  }
+
+  /* 아주 좁은 화면(360px 이하): 최근 30분 카드의 LIVE 글자는 숨기고 점만 표시 */
+  @media (max-width: 360px) {
+    .cards-recent .live-badge.small { font-size: 0; gap: 0; padding: 4px 6px; }
   }
 
   /* 상단 탭 바 - 오늘/최근30분/요약/판매량 통계 페이지 이동을 모든 페이지에서
@@ -1184,7 +1203,7 @@ TEMPLATE = """
   </div>
   {% endif %}
 
-  <div class="cards">
+  <div class="cards{% if page == 'recent' %} cards-recent{% endif %}">
     <div class="card total"{% if page == 'recent' %} style="order: 1;"{% endif %}>
       <div class="label">{{ period_label }} 총매출{% if page == 'recent' %} <span class="live-badge small"><span class="live-dot"></span>LIVE</span>{% endif %}</div>
       <div class="value" id="totalValue" data-value="{{ summary.total_gross }}">{{ fmt_won(summary.total_gross) }}</div>
