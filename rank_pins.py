@@ -141,7 +141,32 @@ def build_panel(ids, payload, label_fn=None):
             "out_n": r.get("out_n") or 0, "n": r.get("n") or 0,
             "vol": ({"m": vol.get("m"), "ml": 1 if vol.get("ml") else 0} if isinstance(vol, dict) else None),
         })
+    # 월 검색수가 하나라도 있으면 검색수 많은 키워드가 위로(값이 없는 키워드는 맨 아래, 같으면 순위 높은 순, 그래도 같으면 지정한 순서).
+    # 검색수 자료가 전혀 없으면 예전처럼 지정한 순서 그대로.
+    panel["by_vol"] = 1 if any(vol_key(it["vol"]) >= 0 for it in panel["items"]) else 0
+    if panel["by_vol"]:
+        panel["items"].sort(key=lambda it: (-vol_key(it["vol"]), _rank_key(it.get("cur"))))
     return panel
+
+
+def vol_key(v):
+    """월 검색수 정렬용 값: 숫자는 그대로, '10 미만'은 0, 값이 없으면 -1"""
+    if not isinstance(v, dict):
+        return -1
+    m = v.get("m")
+    if isinstance(m, (int, float)) and not isinstance(m, bool):
+        return m
+    return 0 if v.get("ml") else -1
+
+
+def _rank_key(cur):
+    """같은 검색수끼리는 순위 높은 순: 200위 밖은 201, 측정 없음은 맨 뒤"""
+    if not cur:
+        return 9999
+    if cur.get("o"):
+        return 201
+    r = cur.get("r")
+    return r if isinstance(r, (int, float)) else 9999
 
 
 # ---------------------------------------------------------------- 30분 화면: 방문자 변화 원인 힌트

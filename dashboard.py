@@ -3004,7 +3004,7 @@ TEMPLATE = """
         });
         document.getElementById('rkPinBody').innerHTML = html;
         sec.querySelector('.table-scroll').hidden = !items.length;
-        document.getElementById('rkPinFoot').innerHTML = '순위는 1시간마다 갱신됩니다(측정 후 약 20분 뒤 반영). 그래프를 누르면 그 키워드의 세부(시간별 그래프·날짜별 표)로 넘어갑니다. 보여 줄 키워드는 순위 화면의 ★로 최대 ' + (p.max || 10) + '개까지 고릅니다.' +
+        document.getElementById('rkPinFoot').innerHTML = '순위는 1시간마다 갱신됩니다(측정 후 약 20분 뒤 반영). 그래프를 누르면 그 키워드의 세부(시간별 그래프·날짜별 표)로 넘어갑니다.' + (p.by_vol ? ' 월 검색수(네이버 전체, 최근 한 달 모바일)가 많은 키워드가 위에 나옵니다.' : '') + ' 보여 줄 키워드는 순위 화면의 ★로 최대 ' + (p.max || 10) + '개까지 고릅니다.' +
           (p.missing > 0 ? ' 추적이 끝난 키워드 ' + p.missing + '개는 표시하지 않았습니다.' : '') + ' <a href="/rank?pins=1">키워드 순위 화면 열기</a>';
         sec.hidden = false;
       }
