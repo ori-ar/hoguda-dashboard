@@ -2,11 +2,11 @@
 """
 대시보드 오늘 화면에 표시할 키워드 순위 '지정 목록' (rank_pins.py)
 
-- 광고·순위 > 키워드 순위 화면에서 지정한 키워드(최대 10개)를 저장하고, 오늘 화면용 표시 정보를 만들어 줍니다.
+- 광고·순위 > 키워드 순위 화면에서 지정한 키워드(최대 20개)를 저장하고, 오늘 화면용 표시 정보를 만들어 줍니다.
 - 지정 목록은 순위 데이터 폴더 안의 작은 파일(dashboard_pins.json)에만 저장합니다.
   순위 수집기가 쌓는 rank_data.db 는 이 모듈이 절대 쓰지 않습니다(읽기는 호출하는 쪽에서 합니다).
 - 서버 한 프로세스 안의 여러 스레드가 동시에 읽고 쓰므로 잠금으로 묶고, 저장은 임시 파일에 쓴 뒤 바꿔치기합니다.
-- 10개 제한도 여기서 막습니다(화면에서 막는 것만으로는 폰과 PC가 동시에 누를 때 11개가 될 수 있습니다).
+- 20개 제한도 여기서 막습니다(화면에서 막는 것만으로는 폰과 PC가 동시에 누를 때 21개가 될 수 있습니다).
 - 순위 서비스 접속 주소·열쇠는 다루지 않습니다.
 """
 import json
@@ -15,7 +15,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-MAX_PINS = 10
+MAX_PINS = 20
 PINS_FILE = "dashboard_pins.json"
 KST = timezone(timedelta(hours=9))
 
@@ -27,7 +27,7 @@ def _path(base_dir):
 
 
 def _clean(raw):
-    """파일에서 읽은 값을 '양의 정수, 중복 없음, 최대 10개'로 정리 (망가진 값은 버림)"""
+    """파일에서 읽은 값을 '양의 정수, 중복 없음, 최대 20개'로 정리 (망가진 값은 버림)"""
     out, seen = [], set()
     if not isinstance(raw, list):
         return out
@@ -84,7 +84,7 @@ def update(base_dir, tid, pinned, active_ids=None):
     """키워드 하나를 지정(pinned=True)하거나 해제(False).
     active_ids: 지금 추적 중인 키워드 번호 집합. 주면 추적이 끝난 지정은 이번 저장에서 함께 정리합니다
     (비어 있거나 None이면 정리하지 않습니다).
-    -> (상태, 목록). 상태: 'ok' | 'limit'(이미 10개) | 'error'(저장 실패)"""
+    -> (상태, 목록). 상태: 'ok' | 'limit'(이미 20개) | 'error'(저장 실패)"""
     with _lock:
         raw = _read(base_dir)
         cur = [i for i in raw if (not active_ids or i in active_ids)]
