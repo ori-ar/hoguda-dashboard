@@ -235,6 +235,70 @@ def build_list(db, days, now):
     return payload
 
 
+# ---------------------------------------------------------------- 월 검색수 (검색광고 키워드도구, 수집기가 하루 한 번 받아 둔 값)
+VOL_STALE_DAYS = 4             # 가장 최근 수집이 이보다 오래됐으면 화면에 '오래됨' 안내
+
+
+def norm_kw(s):
+    """수집기(ad_collector.kw_norm)와 같은 규칙: 모든 공백을 없애고 소문자로. 둘이 어긋나면 검색수가 붙지 않으므로 시험으로 같음을 확인한다."""
+    return "".join(str(s or "").split()).lower()
+
+
+def _vol_cell(m, p, ml, pl, comp, day):
+    return {"m": m, "p": p, "ml": 1 if ml else 0, "pl": 1 if pl else 0, "c": comp or "", "d": day}
+
+
+def load_volumes(now):
+    """{정리한 키워드: {m, p, ml, pl, c, d}} 와 {as_of, age_days}. 읽을 수 없으면 ({}, None). 광고 데이터는 읽기만 한다."""
+    path = os.path.join(ad_dir(), AD_DB_FILE)
+    try:
+        conn = _open_ro(path)
+    except (sqlite3.Error, OSError):
+        return {}, None
+    if conn is None:
+        return {}, None
+    try:
+        rows = conn.execute(
+            "SELECT v.kw, v.day, v.mobile, v.pc, v.mobile_low, v.pc_low, v.comp FROM kw_volume v "
+            "JOIN (SELECT kw, MAX(day) d FROM kw_volume GROUP BY kw) m ON m.kw = v.kw AND m.d = v.day").fetchall()
+    except (sqlite3.Error, OSError):
+        return {}, None                         # 표가 아직 없거나(수집기가 옛 버전) 읽을 수 없음 -> 조용히 없는 것으로
+    finally:
+        conn.close()
+    out, newest = {}, ""
+    for kw, day, m, p, ml, pl, comp in rows:
+        out[kw] = _vol_cell(_num(m) if m is not None else None, _num(p) if p is not None else None, ml, pl, comp, day)
+        if day and day > newest:
+            newest = day
+    if not out:
+        return {}, None
+    age = None
+    try:
+        age = max((now.date() - datetime.strptime(newest, "%Y-%m-%d").date()).days, 0)
+    except ValueError:
+        pass
+    return out, {"as_of": newest, "age_days": age}
+
+
+def attach_volume(payload, now):
+    """목록 payload의 각 행에 'vol'(없으면 None)을 붙이고, 데이터가 있으면 payload['vol_meta']를 둔다."""
+    rows = payload.get("rows")
+    if not rows:
+        return
+    vols, meta = load_volumes(now)
+    if not vols:
+        for r in rows:
+            r["vol"] = None
+        return
+    hit = 0
+    for r in rows:
+        v = vols.get(norm_kw(r.get("keyword")))
+        r["vol"] = v
+        if v:
+            hit += 1
+    payload["vol_meta"] = {"as_of": meta["as_of"], "age_days": meta["age_days"], "n": hit, "total": len(rows)}
+
+
 def compute_list(days, now=None):
     now = now or now_kst()
     db, err = None, None
@@ -250,6 +314,12 @@ def compute_list(days, now=None):
             try:
                 payload.update(build_list(db, days, now))
                 newest = payload.get("newest")
+                try:
+                    attach_volume(payload, now)
+                except Exception:                 # 월 검색수는 덤이므로 어떤 문제가 있어도 순위 화면은 그대로
+                    for r in payload.get("rows") or []:
+                        r["vol"] = None
+                    payload.pop("vol_meta", None)
             except sqlite3.Error as e:
                 err = "읽는 중 오류 " + type(e).__name__
                 payload["view"] = "none"
@@ -579,15 +649,19 @@ PAGE_HTML = r"""<!DOCTYPE html>
   .chips::-webkit-scrollbar { display: none; }
   .chips button { flex: 0 0 auto; white-space: nowrap; }
 
-  .tier-chips { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; max-width: 100%; margin-bottom: 10px; padding-bottom: 2px; }
-  .tier-chips::-webkit-scrollbar { display: none; }
-  .tier-chips button { flex: 0 0 auto; white-space: nowrap; gap: 7px; padding: 6px 12px; }
+  .tier-chips, .vol-chips { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; max-width: 100%; margin-bottom: 10px; padding-bottom: 2px; }
+  .tier-chips::-webkit-scrollbar, .vol-chips::-webkit-scrollbar { display: none; }
+  .tier-chips button, .vol-chips button { flex: 0 0 auto; white-space: nowrap; gap: 7px; padding: 6px 12px; }
+  .vol-chips .vl { flex: 0 0 auto; align-self: center; font-size: 12px; color: var(--text-secondary); padding: 0 8px 0 4px; white-space: nowrap; }
+  .vol-chips .cnt { font-weight: 800; font-variant-numeric: tabular-nums; }
+  .vol-note { font-size: 12px; line-height: 1.5; color: var(--text-secondary); margin: -2px 0 12px; overflow-wrap: anywhere; }
+  .vol-note.warn { background: var(--warn-bg); color: var(--warn-text); padding: 6px 10px; border-radius: 8px; }
   .tier-chips .sw { width: 12px; height: 12px; border-radius: 4px; flex-shrink: 0; }
   .tier-chips .sw.t1 { background: var(--tier1-fg); } .tier-chips .sw.t2 { background: var(--tier2-bg); box-shadow: inset 0 0 0 1.5px var(--tier2-fg); }
   .tier-chips .sw.t3 { background: var(--tier3-bg); box-shadow: inset 0 0 0 1.5px var(--tier3-fg); } .tier-chips .sw.t4 { background: var(--tier4-bg); box-shadow: inset 0 0 0 1.5px var(--tier4-fg); }
   .tier-chips .sw.t5 { background: var(--tier5-bg); }
   .tier-chips .cnt { font-weight: 800; font-variant-numeric: tabular-nums; }
-  .tier-chips button[aria-pressed="true"] .cnt { color: inherit; }
+  .tier-chips button[aria-pressed="true"] .cnt, .vol-chips button[aria-pressed="true"] .cnt { color: inherit; }
   .status-line { font-size: 12px; color: var(--text-muted); margin-bottom: 12px; display: flex; align-items: flex-start; gap: 6px; line-height: 1.5; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; margin-top: 6px; }
   .dot.ok { background: #03c75a; } .dot.warn { background: #f5a300; } .dot.bad { background: #e5484d; }
@@ -625,7 +699,8 @@ PAGE_HTML = r"""<!DOCTYPE html>
 
   .table-wrap { background: var(--bg-card); border-radius: 12px; box-shadow: var(--card-shadow); overflow: hidden; }
   table.rk-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  .rk-table col.c-kw { width: 320px; } .rk-table col.c-rk { width: 100px; } .rk-table col.c-dl { width: 66px; }   /* 추이 칸(c-sp)은 폭을 안 줘서 남는 폭을 모두 가짐 */
+  .rk-table col.c-kw { width: 320px; } .rk-table col.c-rk { width: 100px; } .rk-table col.c-dl { width: 66px; } .rk-table col.c-vol { width: 92px; }
+  .rk-table.has-vol col.c-kw { width: 290px; }   /* 추이 칸(c-sp)은 폭을 안 줘서 남는 폭을 모두 가짐 */
   .rk-table th, .rk-table td { padding: 6px 8px; border-bottom: 1px solid var(--border-light); font-size: 13px; vertical-align: middle; }
   .rk-table thead th { background: var(--table-header-bg); color: var(--text-secondary); font-weight: 600; text-align: right; font-size: 12px; padding: 8px; }
   .rk-table thead th:first-child { text-align: left; }
@@ -641,6 +716,12 @@ PAGE_HTML = r"""<!DOCTYPE html>
   .row-btn { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; width: 100%; min-height: 52px; padding: 6px 0; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; min-width: 0; }
   .kw { font-weight: 700; font-size: 13.5px; overflow-wrap: anywhere; line-height: 1.35; }
   .badge-main { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: var(--good-bg-soft); color: var(--c-green-text); margin-left: 5px; vertical-align: 1px; }
+  .vol-cell { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .vol-cell.lo { font-weight: 500; color: var(--text-secondary); }
+  .rk-table thead th.th-vol { white-space: nowrap; }
+  .subl { display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
+  .subl .pn { flex: 1 1 auto; min-width: 0; }
+  .vt { flex: 0 0 auto; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; padding: 0 5px; border-radius: 4px; background: var(--table-header-bg); color: var(--text-secondary); white-space: nowrap; line-height: 1.5; }
   .pn { display: block; max-width: 100%; font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .gtag { display: inline-block; font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--table-header-bg); color: var(--text-muted); width: fit-content; }
   .rk { display: inline-flex; align-items: baseline; justify-content: center; gap: 2px; min-width: 64px; padding: 4px 11px; border-radius: 10px; font-weight: 800; font-size: 20px; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -792,12 +873,15 @@ PAGE_HTML = r"""<!DOCTYPE html>
         <option value="worst">순위 낮은 순</option>
         <option value="drop">어제보다 많이 떨어진 순</option>
         <option value="rise">어제보다 많이 오른 순</option>
+        <option value="vol" id="sortVol" hidden disabled>월 검색수 많은 순</option>
       </select>
     </label>
   </div>
   <div class="seg tier-chips" id="tierChips" role="group" aria-label="순위 구간으로 거르기" hidden></div>
+  <div class="seg vol-chips" id="volChips" role="group" aria-label="월 검색수 구간으로 거르기" hidden></div>
   <div class="seg chips" id="chips" role="group" aria-label="상품 그룹"></div>
   <div class="pin-note" id="pinNote" role="status" aria-live="polite" hidden></div>
+  <div class="vol-note" id="volNote" hidden></div>
 
   <div class="status-line" id="statusLine" aria-live="polite"><span class="dot"></span><span>불러오는 중…</span></div>
   <div class="banner" id="banner" role="status" hidden></div>
@@ -810,8 +894,8 @@ PAGE_HTML = r"""<!DOCTYPE html>
     <h2 id="listTitle">키워드별 순위</h2>
     <div class="table-wrap">
       <table class="rk-table" id="rkTable">
-        <colgroup><col class="c-kw"><col class="c-rk"><col class="c-dl"><col class="c-sp"><col class="c-pin" id="colPin" hidden></colgroup>
-        <thead><tr><th scope="col">키워드</th><th scope="col">현재</th><th scope="col">어제 대비</th><th scope="col" class="th-sp">추이</th><th scope="col" class="th-pin" id="thPin" title="오늘 화면에 보여 줄 키워드 지정" hidden>표시</th></tr></thead>
+        <colgroup><col class="c-kw"><col class="c-vol" id="colVol" hidden><col class="c-rk"><col class="c-dl"><col class="c-sp"><col class="c-pin" id="colPin" hidden></colgroup>
+        <thead><tr><th scope="col">키워드</th><th scope="col" class="th-vol" id="thVol" title="네이버 전체 검색 기준, 최근 한 달 모바일 검색수 (검색광고 키워드 도구)" hidden>월 검색수</th><th scope="col">현재</th><th scope="col">어제 대비</th><th scope="col" class="th-sp">추이</th><th scope="col" class="th-pin" id="thPin" title="오늘 화면에 보여 줄 키워드 지정" hidden>표시</th></tr></thead>
         <tbody id="rkBody"></tbody>
       </table>
     </div>
@@ -827,6 +911,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       <li><b>주의 키워드</b>는 어제 같은 시각보다 5계단 이상 떨어졌거나, 10위 안에 있다가 밖으로 나간 키워드입니다.</li>
       <li>순위 서비스는 표에 최근 6~7일치만 담아 줍니다. 그래서 수집기가 매시 정각에 받아 쌓아 두며(새 순위가 안 올라왔으면 1분 간격으로 5번, 이어서 5분 간격으로 20분까지 다시 확인), 기록은 수집을 시작한 때부터 이어집니다.</li>
       <li>펼친 행의 <b>주문·결제금액</b>은 대시보드 주문 데이터(취소·반품 제외), <b>광고 노출·클릭·광고비</b>는 이 상품에 연결된 쇼핑검색광고 소재의 일별 합계입니다. 둘 다 키워드가 아니라 <b>상품 전체</b>의 숫자라서 같은 상품의 다른 키워드 효과가 섞여 있고, 순위와 겹쳐 보는 참고용입니다.</li>
+      <li><b>월 검색수</b>는 네이버 검색광고의 키워드 도구가 알려 주는 <b>최근 한 달 모바일 검색수</b>입니다. 우리 상품이 아니라 <b>네이버 전체에서 그 키워드가 검색된 횟수</b>이고, 수집기가 하루에 한 번 받아 둡니다. 아주 적은 키워드는 정확한 숫자 대신 ‘10 미만’으로 옵니다. 키워드의 띄어쓰기·대소문자는 무시하고 맞춰 보며, 찾지 못한 키워드는 ‘-’로 둡니다. 마우스를 올리면 PC 검색수와 경쟁도도 보입니다.</li>
       <li>이 화면은 순위 서비스나 광고 설정을 바꾸지 않습니다. 표의 <b>★/☆</b>는 <b>오늘 화면에 보여 줄 키워드</b>(최대 10개)를 고르는 단추이고, 이 목록만 대시보드 서버에 저장합니다. 오늘 화면에는 고른 키워드의 현재 순위·어제 대비·최근 24시간 그래프만 나옵니다.</li>
     </ul>
   </details>
@@ -862,7 +947,8 @@ PAGE_HTML = r"""<!DOCTYPE html>
   (function () {
     'use strict';
     var DAYS = ['1', '3', '7', '30'];
-    var SORTS = ['default', 'rank', 'worst', 'drop', 'rise'];
+    var SORTS = ['default', 'rank', 'worst', 'drop', 'rise', 'vol'];
+    var VOLS = ['high', 'mid', 'low', 'none'];
     var params = new URLSearchParams(location.search);
     var state = {
       days: DAYS.indexOf(params.get('range')) >= 0 ? params.get('range') : '7',
@@ -872,6 +958,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       q: params.get('q') || '',
       pinned: params.get('pins') === '1',
       tier: ['1', '2', '3', '4', '5'].indexOf(params.get('tier')) >= 0 ? parseInt(params.get('tier'), 10) : 0,
+      vol: VOLS.indexOf(params.get('vol')) >= 0 ? params.get('vol') : '',
       open: parseInt(params.get('open'), 10) || 0
     };
     var REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -905,6 +992,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       if (state.q) p.set('q', state.q);
       if (state.pinned) p.set('pins', '1');
       if (state.tier) p.set('tier', String(state.tier));
+      if (state.vol) p.set('vol', state.vol);
       if (state.open) p.set('open', String(state.open));
       var qs = p.toString();
       try { history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '')); } catch (e) {}
@@ -973,8 +1061,42 @@ PAGE_HTML = r"""<!DOCTYPE html>
       return '<svg class="sp" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + esc(label) + '"><path d="' + path + '"/>' + circles + lastDot + '</svg>';
     }
 
+    // ---- 월 검색수 (검색광고 키워드 도구 값. 없으면 화면에서 조용히 빠짐)
+    var SMALL = window.matchMedia ? window.matchMedia('(max-width: 899px)') : { matches: true };
+    var VOL_STALE_DAYS = 4;
+    function hasVol() { return !!(DATA && DATA.vol_meta); }
+    function volCol() { return hasVol() && !SMALL.matches; }            // 넓은 화면에서만 별도 열, 좁으면 키워드 칸 안의 작은 표시
+    function volMobile(r) { var v = r.vol; return v && v.m != null ? v.m : null; }
+    function volBucket(r) {                                              // high 1만 이상 / mid 1천~1만 / low 1천 미만('10 미만' 포함) / none 정보 없음
+      var v = r.vol; if (!v) return 'none';
+      if (v.m == null) return v.ml ? 'low' : 'none';
+      return v.m >= 10000 ? 'high' : (v.m >= 1000 ? 'mid' : 'low');
+    }
+    function volFilter() { return hasVol() ? state.vol : ''; }
+    function sortKey() { return (state.sort === 'vol' && !hasVol()) ? 'default' : state.sort; }
+    function volFull(v) {
+      if (!v) return '-';
+      if (v.m != null) return fmtInt(v.m);
+      return v.ml ? '10 미만' : '-';
+    }
+    function volShort(v) {                                               // 작은 화면용: 1만 이상은 '1.2만'
+      if (!v) return '';
+      if (v.m != null) {
+        if (v.m >= 10000) { var t = Math.floor(v.m / 1000), f = t % 10; return Math.floor(t / 10) + (f ? '.' + f : '') + '만'; }
+        return fmtInt(v.m);
+      }
+      return v.ml ? '10 미만' : '';
+    }
+    function volTip(v) {
+      if (!v) return '월 검색수를 찾지 못했습니다';
+      var parts = ['모바일 ' + (v.m != null ? fmtInt(v.m) : (v.ml ? '10 미만' : '정보 없음')), 'PC ' + (v.p != null ? fmtInt(v.p) : (v.pl ? '10 미만' : '정보 없음'))];
+      if (v.c) parts.push('경쟁도 ' + v.c);
+      return parts.join(', ') + (v.d ? ' (' + shortDate(v.d) + ' 기준)' : '');
+    }
+    function ncols() { return 4 + (PINS ? 1 : 0) + (volCol() ? 1 : 0); }
+
     // ---- 목록 걸러내기·정렬
-    function filteredRows(skipTier) {
+    function filteredRows(skipTier, skipVol) {
       var q = state.q.trim().toLowerCase();
       var rows = (DATA.rows || []).filter(function (r) {
         if (state.group && r.grp !== state.group) return false;
@@ -982,14 +1104,19 @@ PAGE_HTML = r"""<!DOCTYPE html>
         if (state.pinned && PINS && !pinSet[r.id]) return false;
         if (q && (r.keyword + ' ' + r.name).toLowerCase().indexOf(q) < 0) return false;
         if (skipTier !== true && state.tier && tierNum(r.cur) !== state.tier) return false;
+        if (skipVol !== true && volFilter() && volBucket(r) !== volFilter()) return false;
         return true;
       });
-      var by = state.sort;
+      var by = sortKey();
       if (by === 'default') return rows;
       var key = function (r) { var e = eff(r.cur); return e == null ? 9999 : e; };
       var keyDesc = function (r) { var e = eff(r.cur); return e == null ? -1 : e; };
       rows = rows.slice();
       rows.sort(function (a, b) {
+        if (by === 'vol') {                                                                                 // 검색수 많은 순, 값이 없는 키워드는 맨 아래, 같으면 순위 높은 순
+          var va = volMobile(a), vb = volMobile(b), ka = va != null ? va : (a.vol && a.vol.ml ? 0 : -1), kb = vb != null ? vb : (b.vol && b.vol.ml ? 0 : -1);
+          return (kb - ka) || (key(a) - key(b)) || a.ord - b.ord;
+        }
         if (by === 'rank') return key(a) - key(b) || a.ord - b.ord;
         if (by === 'worst') return keyDesc(b) - keyDesc(a) || a.ord - b.ord;
         var da = moved(a), db = moved(b);
@@ -1084,6 +1211,30 @@ PAGE_HTML = r"""<!DOCTYPE html>
       el.innerHTML = h; el.hidden = !(DATA.rows || []).length;
     }
 
+    // ---- 월 검색수 구간 단추 + 안내 줄 (데이터가 없으면 둘 다 숨김)
+    var VOL_LABELS = { high: '1만 이상', mid: '1천~1만', low: '1천 미만', none: '정보 없음' };
+    function renderVolControls() {
+      var chips = $('volChips'), note = $('volNote'), sv = $('sortVol');
+      var on = hasVol();
+      sv.hidden = !on; sv.disabled = !on;
+      $('sort').value = sortKey();                                        // 주소의 정렬이 월 검색수인데 데이터가 아직 없었거나 없어졌으면 기본으로 보이게
+      $('thVol').hidden = !volCol(); $('colVol').hidden = !volCol();
+      $('rkTable').classList.toggle('has-vol', volCol());
+      if (!on) { chips.hidden = true; note.hidden = true; return; }
+      var rows = filteredRows(false, true), cnt = { high: 0, mid: 0, low: 0, none: 0 };
+      rows.forEach(function (r) { cnt[volBucket(r)]++; });
+      var h = '<span class="vl">월 검색수</span>';
+      VOLS.forEach(function (k) {
+        h += '<button type="button" data-vol="' + k + '" aria-pressed="' + (state.vol === k ? 'true' : 'false') + '">' + esc(VOL_LABELS[k]) + ' <span class="cnt">' + cnt[k] + '</span></button>';
+      });
+      chips.innerHTML = h; chips.hidden = !(DATA.rows || []).length;
+      var m = DATA.vol_meta, miss = m.total - m.n, stale = m.age_days != null && m.age_days >= VOL_STALE_DAYS;
+      var t = '월 검색수는 ' + shortDate(m.as_of) + ' 기준 모바일 검색수입니다(네이버 전체 검색, 검색광고 키워드 도구).';
+      if (miss > 0) t += ' 찾지 못한 키워드 ' + miss + '개는 ‘-’로 표시합니다.';
+      if (stale) t += ' 최근 수집이 ' + m.age_days + '일 전입니다. 서버의 수집기를 확인해 주세요.';
+      note.textContent = t; note.className = 'vol-note' + (stale ? ' warn' : ''); note.hidden = false;
+    }
+
     // ---- 그룹 칩
     function renderChips() {
       var groups = DATA.groups || [], total = (DATA.rows || []).length;
@@ -1164,18 +1315,22 @@ PAGE_HTML = r"""<!DOCTYPE html>
         + '<th scope="row"><button type="button" class="row-btn" aria-expanded="' + isOpen + '" aria-controls="d' + r.id + '">'
         + '<span class="kw">' + esc(r.keyword) + (r.main ? '<span class="badge-main">대표</span>' : '') + '</span>'
         + (flat ? '<span class="gtag">' + esc(r.grp) + '</span>' : '')
-        + '<span class="pn" title="' + esc(r.name) + '">' + esc(r.name) + '</span></button></th>'
+        + ((hasVol() && !volCol() && r.vol && volShort(r.vol)) ? '<span class="subl"><span class="vt" title="' + esc(volTip(r.vol)) + '">월 ' + esc(volShort(r.vol)) + '</span><span class="pn" title="' + esc(r.name) + '">' + esc(r.name) + '</span></span>'
+            : '<span class="pn" title="' + esc(r.name) + '">' + esc(r.name) + '</span>')
+        + '</button></th>'
+        + (volCol() ? '<td class="vol-cell' + ((!r.vol || (r.vol.m == null)) ? ' lo' : '') + '" title="' + esc(volTip(r.vol)) + '">' + esc(volFull(r.vol)) + '</td>' : '')
         + '<td>' + rankPill(r.cur) + '</td>'
         + '<td class="dl ' + d.cls + '" aria-label="' + esc(d.label) + '">' + esc(d.t) + '</td>'
         + '<td class="sp-cell">' + '<button type="button" class="sp-btn" data-spark="' + r.id + '" aria-expanded="' + isOpen + '" aria-controls="d' + r.id + '" aria-label="' + esc(r.keyword) + ' 세부 보기" title="눌러서 세부 보기 (시간별 그래프·날짜별 표)">' + spark(r) + '<span class="sp-go" aria-hidden="true">›</span></button></td>' + (PINS ? '<td class="pin-cell">' + pinBtn(r) + '</td>' : '') + '</tr>';
-      h += '<tr class="detail" id="d' + r.id + '"' + (isOpen ? '' : ' hidden') + '><td colspan="' + (PINS ? 5 : 4) + '"><div class="d-body" data-for="' + r.id + '"></div></td></tr>';
+      h += '<tr class="detail" id="d' + r.id + '"' + (isOpen ? '' : ' hidden') + '><td colspan="' + ncols() + '"><div class="d-body" data-for="' + r.id + '"></div></td></tr>';
       return h;
     }
     function renderTable() {
-      var rows = filteredRows(), body = $('rkBody'), h = '', flat = state.sort !== 'default';
+      var rows = filteredRows(), body = $('rkBody'), h = '', flat = sortKey() !== 'default';
+      renderVolControls();
       if (!rows.length) {
         body.innerHTML = '';
-        var eb = $('emptyBox'); eb.textContent = (state.pinned && PINS && !PINS.ids.length) ? '아직 오늘 화면에 보여 주도록 지정한 키워드가 없습니다. ‘오늘 화면 표시만’을 끄고 표의 ☆를 눌러 지정해 보세요.' : '조건에 맞는 키워드가 없습니다. 그룹·검색어·‘대표 키워드만’·‘오늘 화면 표시만’ 설정을 확인해 주세요.'; eb.hidden = false;
+        var eb = $('emptyBox'); eb.textContent = (state.pinned && PINS && !PINS.ids.length) ? '아직 오늘 화면에 보여 주도록 지정한 키워드가 없습니다. ‘오늘 화면 표시만’을 끄고 표의 ☆를 눌러 지정해 보세요.' : '조건에 맞는 키워드가 없습니다. 그룹·검색어·‘대표 키워드만’·‘오늘 화면 표시만’·구간 단추 설정을 확인해 주세요.'; eb.hidden = false;
         $('listSection').hidden = true;
         renderCards([]); renderAttention([]); renderTierChips();
         return;
@@ -1186,7 +1341,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       } else {
         var last = null;
         rows.forEach(function (r) {
-          if (r.grp !== last) { last = r.grp; var c = rows.filter(function (x) { return x.grp === r.grp; }).length; h += '<tr class="gh"><th colspan="' + (PINS ? 5 : 4) + '" scope="rowgroup">' + esc(r.grp) + ' (' + c + ')</th></tr>'; }
+          if (r.grp !== last) { last = r.grp; var c = rows.filter(function (x) { return x.grp === r.grp; }).length; h += '<tr class="gh"><th colspan="' + ncols() + '" scope="rowgroup">' + esc(r.grp) + ' (' + c + ')</th></tr>'; }
           h += rowHtml(r, false);
         });
       }
@@ -1364,14 +1519,14 @@ PAGE_HTML = r"""<!DOCTYPE html>
     function syncControls() {
       Array.prototype.forEach.call(document.querySelectorAll('#rangeSeg button'), function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-range') === state.days ? 'true' : 'false'); });
       var m = $('mainToggle'); m.setAttribute('aria-pressed', state.main ? 'true' : 'false'); m.querySelector('.box').textContent = state.main ? '✓' : '';
-      $('sort').value = state.sort; $('q').value = state.q;
+      $('sort').value = sortKey(); $('q').value = state.q;
       renderPinControls();
     }
     function openFromOutside(id) {
       var r = (DATA.rows || []).filter(function (x) { return x.id === id; })[0];
       if (!r) return;
       // 걸러진 목록에 없으면 조건을 풀어서 보여 준다
-      if ((state.group && r.grp !== state.group) || (state.main && !r.main) || state.q || (state.tier && tierNum(r.cur) !== state.tier)) { state.group = ''; state.main = false; state.q = ''; state.tier = 0; syncControls(); renderChips(); }
+      if ((state.group && r.grp !== state.group) || (state.main && !r.main) || state.q || (state.tier && tierNum(r.cur) !== state.tier) || (volFilter() && volBucket(r) !== volFilter())) { state.group = ''; state.main = false; state.q = ''; state.tier = 0; state.vol = ''; syncControls(); renderChips(); }
       state.open = 0; renderTable();
       toggleRow(id, true);
       var tr = document.querySelector('tr.row[data-id="' + id + '"]');
@@ -1392,6 +1547,13 @@ PAGE_HTML = r"""<!DOCTYPE html>
         var n = parseInt(b.getAttribute('data-tier'), 10);
         state.tier = state.tier === n ? 0 : n; syncUrl(); renderTable();
       });
+      $('volChips').addEventListener('click', function (e) {
+        var b = e.target.closest('button[data-vol]'); if (!b) return;
+        var k = b.getAttribute('data-vol');
+        state.vol = state.vol === k ? '' : k; syncUrl(); renderTable();
+      });
+      if (SMALL.addEventListener) SMALL.addEventListener('change', function () { if (DATA && DATA.view === 'list') renderTable(); });
+      else if (SMALL.addListener) SMALL.addListener(function () { if (DATA && DATA.view === 'list') renderTable(); });
       $('chips').addEventListener('click', function (e) {
         var b = e.target.closest('button[data-group]'); if (!b) return;
         state.group = b.getAttribute('data-group'); syncUrl(); renderChips(); renderTable();

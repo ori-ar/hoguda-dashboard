@@ -12,6 +12,8 @@
     명령줄·환경변수·.env·깃허브·대시보드 폴더에는 두지 않고, 윈도우 자체 암호화(이 컴퓨터에서만 풀림)로
     보호 폴더(C:\\ProgramData\\HogudaAd)에만 저장합니다.
   * 대시보드 프로그램은 이 키를 읽거나 쓰지 않습니다. 쌓인 숫자(ad_data.db)만 읽습니다.
+  * '월 검색수'는 검색광고의 키워드도구(조회만 하는 GET)에서 받습니다. 어떤 키워드를 물을지는 순위 수집기가 쌓아 둔
+    순위 데이터(rank_data.db)에서 키워드 글자만 읽기 전용으로 가져오며, 순위 수집기의 키 파일은 열지 않습니다.
 
 사용법 (서버 PC, 관리자 권한 명령 프롬프트)
   venv\\Scripts\\python ad_collector.py setup          처음 한 번: 키 입력·저장 + 예약 작업 등록 + 첫 수집
@@ -23,6 +25,7 @@
   venv\\Scripts\\python ad_collector.py auto           (예약 작업이 매시 45분에 실행) 시간별 수집 + 하루 한 번 보정
   venv\\Scripts\\python ad_collector.py hourly         시간별 수집만 한 번
   venv\\Scripts\\python ad_collector.py daily [일수]    일별 보정(기본 최근 3일) + 광고그룹·소재(상품) 단위 수집
+  venv\\Scripts\\python ad_collector.py kw-volume      순위 키워드의 '월 검색수'(모바일·PC)를 지금 한 번 받기 (자동 수집은 하루 한 번 알아서 받음)
   venv\\Scripts\\python ad_collector.py schedule       예약 작업만 다시 등록 (매시 45분)
   venv\\Scripts\\python ad_collector.py unschedule     예약 작업 해제 (키와 데이터는 그대로)
   venv\\Scripts\\python ad_collector.py forget-key     저장된 키 파일 지우기
@@ -72,6 +75,13 @@ MAX_BACKFILL_DAYS = 90
 MAX_HISTORY_DAYS = 730       # 네이버가 일별 합계를 주는 기간(공식 안내: 2년)
 HOURLY_KEEP_DAYS = 7         # 시간대별 숫자는 네이버가 쇼핑검색 캠페인에 최근 7일까지만 제공
 HISTORY_GIVE_UP = 6          # 연속으로 이만큼 못 받으면 '더 오래된 날짜는 안 준다'고 보고 멈춤
+KW_PER_CALL = 5              # 키워드도구는 한 번에 키워드 5개까지 물을 수 있음
+KW_KEEP_DAYS = 800           # 월 검색수 일별 기록을 보관하는 일수
+KW_MAX_TRACKED = 1000        # 한 번에 다루는 키워드 수의 안전 상한
+KW_MAX_LEN = 60              # 이보다 긴 키워드는 키워드도구에 묻지 않음
+KW_SINGLE_MAX = 80           # 묶음에서 빠진 키워드를 하나씩 다시 묻는 최대 횟수
+KW_FAIL_STOP = 3             # 묶음 조회가 연달아 이만큼 실패하면 이번 실행에서는 더 묻지 않음
+RANK_DB_FILE = "rank_data.db"
 LOCK_STALE_SECS = 3 * 3600
 LOG_MAX_BYTES = 2_000_000
 
@@ -516,6 +526,10 @@ CREATE TABLE IF NOT EXISTS conv_daily (
   PRIMARY KEY (stat_date, campaign_id));
 CREATE TABLE IF NOT EXISTS conv_cover (
   stat_date TEXT PRIMARY KEY, fetched_at TEXT);
+CREATE TABLE IF NOT EXISTS kw_volume (
+  day TEXT, kw TEXT, mobile INTEGER, pc INTEGER, mobile_low INTEGER, pc_low INTEGER, comp TEXT, fetched_at TEXT,
+  PRIMARY KEY (day, kw));
+CREATE INDEX IF NOT EXISTS ix_kw_volume_kw ON kw_volume(kw, day);
 """
 
 
@@ -1054,6 +1068,165 @@ def daily_due(db):
     return now.hour >= DAILY_AFTER_HOUR and meta_get(db, "daily_done_date") != now.date().isoformat()
 
 
+# ---------------------------------------------------------------- 월 검색수 (키워드도구, 조회만)
+def kw_norm(s):
+    """키워드 비교용 표기: 띄어쓰기를 모두 없애고 소문자로 (키워드도구가 띄어쓰기 없는 표기로 돌려주기 때문)."""
+    return re.sub(r"\s+", "", str(s if s is not None else "")).lower()
+
+
+def rank_dir():
+    d = os.environ.get("HOGUDA_RANK_DIR")
+    if d:
+        return d
+    if IS_WINDOWS:
+        return os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "HogudaRank")
+    return os.path.join(os.path.expanduser("~"), ".hoguda_rank")
+
+
+def kw_tracked():
+    """순위 수집기가 쌓아 둔 추적 키워드(켜진 것)의 글자만 읽기 전용으로 가져온다. 없거나 못 읽으면 빈 목록.
+    돌려주는 값: ([(비교용 표기, 원문), ...], 너무 길어 건너뛴 개수)"""
+    from pathlib import Path
+    p = os.path.join(rank_dir(), RANK_DB_FILE)
+    if not os.path.exists(p):
+        return [], 0
+    try:
+        conn = sqlite3.connect(Path(p).resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
+    except (sqlite3.Error, OSError):
+        return [], 0
+    try:
+        conn.execute("PRAGMA query_only=1")
+        rows = conn.execute("SELECT keyword FROM tracked WHERE active = 1 ORDER BY ord, id").fetchall()
+    except sqlite3.Error:
+        return [], 0
+    finally:
+        conn.close()
+    seen, out, skipped = set(), [], 0
+    for (kw,) in rows:
+        k = kw_norm(kw)
+        if not k or k in seen:
+            continue
+        seen.add(k)
+        if len(k) > KW_MAX_LEN:
+            skipped += 1
+            continue
+        out.append((k, str(kw)))
+        if len(out) >= KW_MAX_TRACKED:
+            break
+    return out, skipped
+
+
+def kw_count(v):
+    """키워드도구의 검색수 -> (숫자 또는 None, '10 미만' 여부). 아주 적으면 숫자 대신 '< 10' 글자로 온다."""
+    if isinstance(v, bool) or v is None:
+        return None, 0
+    if isinstance(v, (int, float)):
+        return max(int(v), 0), 0
+    t = str(v).strip().replace(",", "")
+    if t.isdigit():
+        return int(t), 0
+    if t.startswith("<"):
+        return None, 1
+    return None, 0
+
+
+def kw_parse(body):
+    """키워드도구 응답 -> {비교용 표기: {m, ml, p, pl, comp}}. 형식이 다르면 None.
+    힌트로 보낸 키워드와 연관 키워드가 함께 오므로 전부 담고, 쓸 때 골라 쓴다."""
+    lst = body.get("keywordList") if isinstance(body, dict) else None
+    if not isinstance(lst, list):
+        return None
+    res = {}
+    for it in lst:
+        if not isinstance(it, dict):
+            continue
+        k = kw_norm(it.get("relKeyword"))
+        if not k or k in res:
+            continue
+        m, ml = kw_count(it.get("monthlyMobileQcCnt"))
+        pc, pl = kw_count(it.get("monthlyPcQcCnt"))
+        comp = it.get("compIdx")
+        res[k] = {"m": m, "ml": ml, "p": pc, "pl": pl, "comp": (str(comp)[:8] if comp else "")}
+    return res
+
+
+def kw_fetch(api, hints, problems):
+    """띄어쓰기 없는 키워드 hints(5개 이하)를 물어 {표기: 값}. 응답이 이상하면 None 과 이유를 problems 에 적는다."""
+    st, body = api.get("/keywordstool", {"hintKeywords": ",".join(hints), "showDetail": "1"})
+    if st != 200:
+        problems.append("키워드도구 조회 실패(응답 %s %s)" % (st, err_text(body)))
+        return None
+    res = kw_parse(body)
+    if res is None:
+        problems.append("키워드도구 응답 형식을 읽지 못했습니다")
+    return res
+
+
+def kw_due(db):
+    now = now_kst()
+    return now.hour >= DAILY_AFTER_HOUR and meta_get(db, "kw_done_date") != now.date().isoformat()
+
+
+def run_kw_volume(api, db, ctx):
+    day = now_kst().date().isoformat()
+    calls0 = api.calls
+    kws, skipped = kw_tracked()
+    st = {"at": now_kst().isoformat(timespec="seconds"), "ok": True, "day": day, "keywords": len(kws), "found": 0, "low": 0,
+          "missing": 0, "skipped": skipped, "calls": 0, "errors": []}
+    if not kws:
+        st["note"] = "순위 키워드가 없어 건너뜀"
+        ctx["status"]["kw_volume"] = st
+        say("월 검색수: 순위 수집기에 추적 키워드가 없어 건너뜁니다.")
+        return "월 검색수 건너뜀(키워드 없음)"
+    say("월 검색수: 키워드 %d개를 %d개씩 묶어 조회합니다." % (len(kws), KW_PER_CALL))
+    problems, found, ok_calls, fails, singles = [], {}, 0, 0, 0
+    order = [k for k, _ in kws]
+    for part in chunks(order, KW_PER_CALL):
+        if fails >= KW_FAIL_STOP:
+            problems.append("조회가 연달아 실패해 나머지는 다음에 다시 시도합니다")
+            break
+        res = kw_fetch(api, part, problems)
+        if res is None:
+            fails += 1
+            continue
+        fails = 0
+        ok_calls += 1
+        for k in part:
+            if k in res:
+                found[k] = res[k]
+    missing = [k for k in order if k not in found]
+    if ok_calls and missing:                                     # 묶음 결과에 빠진 키워드는 하나씩 다시 물어본다
+        for k in missing[:KW_SINGLE_MAX]:
+            res = kw_fetch(api, [k], problems)
+            singles += 1
+            if res and k in res:
+                found[k] = res[k]
+        missing = [k for k in order if k not in found]
+    fetched = now_kst().isoformat(timespec="seconds")
+    rows = []
+    for k in order:
+        v = found.get(k)
+        if not v or (v["m"] is None and not v["ml"] and v["p"] is None and not v["pl"]):
+            continue
+        rows.append((day, k, v["m"], v["p"], v["ml"], v["pl"], v["comp"], fetched))
+    if rows:
+        db.executemany("INSERT OR REPLACE INTO kw_volume (day, kw, mobile, pc, mobile_low, pc_low, comp, fetched_at) VALUES (?,?,?,?,?,?,?,?)", rows)
+    cut = (now_kst().date() - timedelta(days=KW_KEEP_DAYS)).isoformat()
+    db.execute("DELETE FROM kw_volume WHERE day < ?", (cut,))
+    if ok_calls:
+        meta_set(db, "kw_done_date", day)
+    db.commit()
+    st.update(found=len(rows), low=sum(1 for r in rows if r[4]), missing=len(order) - len(rows), calls=api.calls - calls0,
+              errors=problems[:5], ok=bool(ok_calls))
+    ctx["status"]["kw_volume"] = st
+    ctx["errors"].extend(problems[:3])
+    msg = "월 검색수 %d개 저장(키워드 %d개 중, 10 미만 %d개, 정보 없음 %d개)" % (len(rows), len(order), st["low"], st["missing"])
+    if problems:
+        msg += " · 일부 조회 실패 %d건(collector.log 참고)" % len(problems)
+    say(msg)
+    return msg
+
+
 def run_history(api, db, ctx, days):
     """과거 일별 합계(캠페인 단위)만 빠르게 채운다. 하루에 호출 2번 안팎이라 1년치도 몇 분이면 끝난다.
     시간대별·광고그룹·소재는 받지 않는다. 이미 받아 둔 날은 건너뛰므로 중간에 멈췄다가 다시 실행해도 이어진다."""
@@ -1292,6 +1465,14 @@ def job_auto(api, db, ctx, force_daily=False):
         raise
     except CollectError as e:
         ctx["errors"].append(str(e))
+    try:                                                   # 순위 키워드의 월 검색수: 하루 한 번(광고 숫자 수집과 별개, 여기서 실패해도 위 결과는 그대로)
+        if kw_due(db):
+            note += " / " + run_kw_volume(api, db, ctx)
+    except AuthError:
+        raise
+    except Exception as e:
+        ctx["errors"].append("월 검색수 수집 중 오류: %s" % type(e).__name__)
+        log("월 검색수 수집 오류: %s: %s" % (type(e).__name__, e))
     return note
 
 
@@ -1649,6 +1830,11 @@ def cmd_status():
     d = st.get("daily")
     if d:
         out("마지막 일별 보정: %s · 최근 %s일 · 불일치 %s건 · 호출 %s회" % (str(d.get("at", ""))[:16].replace("T", " "), d.get("days"), d.get("anomalies"), d.get("calls")))
+    kv = st.get("kw_volume")
+    if kv:
+        out("마지막 월 검색수 수집: %s · 순위 키워드 %s개 중 %s개 저장(10 미만 %s개, 정보 없음 %s개) · 호출 %s회%s" % (
+            str(kv.get("at", ""))[:16].replace("T", " "), kv.get("keywords"), kv.get("found"), kv.get("low"), kv.get("missing"), kv.get("calls"),
+            " · " + kv["note"] if kv.get("note") else ""))
     le = st.get("last_error")
     if le:
         out("※ 최근 오류(%s, %s): %s" % (str(le.get("at", ""))[:16].replace("T", " "), le.get("kind"), le.get("message")))
@@ -1679,6 +1865,16 @@ def cmd_status():
                     out("  - %s: 구매 %s건 / 전환매출 %s원" % (nm, fmt(a), fmt(b)))
         except sqlite3.Error:
             out("구매완료 전환: 아직 받은 데이터가 없습니다 (수집기가 새 버전으로 한 번 돌아야 생깁니다)")
+        try:
+            kd = db.execute("SELECT MAX(day) FROM kw_volume").fetchone()[0]
+            if kd:
+                n = db.execute("SELECT COUNT(*) FROM kw_volume WHERE day=?", (kd,)).fetchone()[0]
+                ndays = db.execute("SELECT COUNT(DISTINCT day) FROM kw_volume").fetchone()[0]
+                out("월 검색수: %s 기준 %d개 (쌓인 날짜 %d일)  ※ 아래 상위 5개를 검색광고 '키워드 도구' 화면과 비교해 보세요" % (kd, n, ndays))
+                for kw, m, ml, pc, pl in db.execute("SELECT kw, mobile, mobile_low, pc, pc_low FROM kw_volume WHERE day=? ORDER BY COALESCE(mobile, 0) DESC LIMIT 5", (kd,)):
+                    out("  - %s: 모바일 %s / PC %s" % (kw, "10 미만" if ml else ("-" if m is None else fmt(m)), "10 미만" if pl else ("-" if pc is None else fmt(pc))))
+        except sqlite3.Error:
+            out("월 검색수: 아직 받은 데이터가 없습니다 (수집기가 새 버전으로 한 번 돌아야 생깁니다)")
         na = db.execute("SELECT COUNT(*), SUM(CASE WHEN mall_product_id IS NOT NULL AND mall_product_id!='' THEN 1 ELSE 0 END) FROM ads WHERE deleted=0").fetchone()
         ng = db.execute("SELECT COUNT(*) FROM adgroups WHERE deleted=0").fetchone()[0]
         out("목록: 광고그룹 %d개 · 쇼핑 소재 %d개 (상품번호 연결 %d개)" % (ng, na[0] or 0, na[1] or 0))
@@ -1728,6 +1924,8 @@ def main(argv):
         if cmd == "daily":
             return run_job("daily", lambda a, d, c: run_daily(a, d, c, days))
         return run_job("backfill", lambda a, d, c: run_backfill(a, d, c, days))
+    if cmd == "kw-volume":
+        return run_job("kw-volume", run_kw_volume)
     if cmd == "conv-history":
         try:
             days = int(argv[2]) if len(argv) > 2 else CATCHUP_DAYS

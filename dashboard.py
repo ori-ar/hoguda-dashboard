@@ -866,6 +866,9 @@ TEMPLATE = """
   .rkp-kwlink { display: block; font-weight: 700; font-size: 14px; color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; line-height: 1.25; }
   .rkp-kwlink:hover { text-decoration: underline; }
   .rkp-kwlink:focus-visible, .rkp-foot a:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; border-radius: 4px; }
+  .rkp-line { display: flex; align-items: baseline; gap: 6px; margin-top: 1px; max-width: 100%; min-width: 0; }
+  .rkp-line .rkp-pname { margin-top: 0; flex: 1 1 auto; min-width: 0; }
+  .rkp-vol { flex: 0 0 auto; font-size: 11.5px; font-weight: 700; line-height: 1.25; color: var(--text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .rkp-pname { display: block; margin-top: 1px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; line-height: 1.25; color: var(--text-muted); }
   .rkp-sub { display: block; margin-top: 1px; font-size: 11px; line-height: 1.2; color: var(--text-faint); }
   .rkp-range { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
@@ -2936,6 +2939,15 @@ TEMPLATE = """
         if (d < 0) return { t: '▼ ' + (-d), cls: 'down', label: (-d) + '계단 하락' };
         return { t: '유지', cls: 'flat', label: '어제와 같은 순위' };
       }
+      // 월 검색수(모바일, 검색광고 키워드 도구): 1만 이상은 '1.2만', 아주 적으면 '10 미만'. 값이 없으면 빈 글자
+      function rkVolText(v) {
+        if (!v) return '';
+        if (v.m != null) {
+          if (v.m >= 10000) { const t = Math.floor(v.m / 1000), f = t % 10; return Math.floor(t / 10) + (f ? '.' + f : '') + '만'; }
+          return Math.round(v.m).toLocaleString('ko-KR');
+        }
+        return v.ml ? '10 미만' : '';
+      }
       function rkRangeText(it) {
         const hasBest = it.best != null;
         if (!hasBest && !it.out_n) return '-';
@@ -2984,7 +2996,9 @@ TEMPLATE = """
             '<td class="rkp-rk"><div class="rkp-rkbox">' + rkPill(it.cur) +
               '<span class="rk-dl ' + d.cls + '" aria-label="' + escapeHTML(d.label) + '">' + escapeHTML(d.t) + '</span></div>' + curNote + '</td>' +
             '<td class="rkp-kw"><a class="rkp-kwlink" href="/rank?open=' + encodeURIComponent(it.id) + '">' + escapeHTML(it.keyword) + '</a>' +
-              (it.name ? '<span class="rkp-pname" title="' + escapeHTML(it.name) + '">' + escapeHTML(it.name) + '</span>' : '') + '</td>' +
+              (rkVolText(it.vol)
+                ? '<span class="rkp-line"><span class="rkp-vol" title="네이버 전체 검색 기준, 최근 한 달 모바일 검색수">월 ' + escapeHTML(rkVolText(it.vol)) + '</span>' + (it.name ? '<span class="rkp-pname" title="' + escapeHTML(it.name) + '">' + escapeHTML(it.name) + '</span>' : '') + '</span>'
+                : (it.name ? '<span class="rkp-pname" title="' + escapeHTML(it.name) + '">' + escapeHTML(it.name) + '</span>' : '')) + '</td>' +
             '<td class="c rkp-gc">' + rkSpark(it) + '</td>' +
             '<td class="r rkp-hide-m"><span class="rkp-range">' + escapeHTML(rkRangeText(it)) + '</span></td></tr>';
         });

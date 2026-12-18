@@ -127,6 +127,7 @@ def build_panel(ids, payload, label_fn=None):
             panel["missing"] += 1
             continue
         cur = r.get("cur")
+        vol = r.get("vol")                # 월 검색수(순위 모듈이 붙여 준 값, 없으면 None)
         panel["items"].append({
             "id": tid,
             "keyword": r.get("keyword") or "",
@@ -138,6 +139,7 @@ def build_panel(ids, payload, label_fn=None):
             "spark": r.get("spark") or [],
             "best": r.get("best"), "worst": r.get("worst"),
             "out_n": r.get("out_n") or 0, "n": r.get("n") or 0,
+            "vol": ({"m": vol.get("m"), "ml": 1 if vol.get("ml") else 0} if isinstance(vol, dict) else None),
         })
     return panel
 
