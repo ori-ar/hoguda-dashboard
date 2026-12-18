@@ -80,8 +80,6 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 _apply_lock = threading.Lock()
 _remote_cache = {"at": 0.0, "value": None}
-_fail_times = []                 # 비밀번호 확인 실패 시각들 (무차별 대입 방지)
-_fail_lock = threading.Lock()
 _version_cache = {"at": 0.0, "value": ""}
 
 
@@ -601,8 +599,6 @@ PAGE_TEMPLATE = r"""<!DOCTYPE html>
   .notice.bad { color: var(--bad); background: var(--bad-bg); }
   .notice ul { margin: 6px 0 0; padding-left: 18px; }
   label { display: block; font-size: 13px; color: var(--text-secondary); margin-bottom: 6px; }
-  input[type=password] { width: 100%; min-height: 44px; padding: 10px 12px; font-size: 16px; color: var(--text-primary);
-         background: var(--field-bg); border: 1px solid var(--border); border-radius: 8px; }
   .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
   button { font: inherit; font-size: 15px; font-weight: 700; min-height: 44px; padding: 0 18px; border-radius: 8px; border: 1px solid transparent;
            cursor: pointer; touch-action: manipulation;
@@ -652,8 +648,6 @@ PAGE_TEMPLATE = r"""<!DOCTYPE html>
 
   <section class="card" aria-labelledby="h-act">
     <h2 id="h-act">업데이트 실행</h2>
-    <label for="pw">대시보드 비밀번호를 한 번 더 입력하세요</label>
-    <input type="password" id="pw" name="password" autocomplete="current-password" placeholder="비밀번호…">
     <div class="actions">
       <button type="button" class="primary" id="btn-apply" disabled>최신 버전으로 업데이트</button>
       <button type="button" class="ghost" id="btn-rollback" disabled>직전 상태로 되돌리기</button>
@@ -754,11 +748,9 @@ PAGE_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   function run(path, okText) {
-    var pw = $('pw').value;
-    if (!pw) { setMsg('비밀번호를 입력해 주세요.', 'bad'); $('pw').focus(); return; }
+    if (state.busy) return;
     state.busy = true; syncButtons(); setMsg('진행 중…', ''); $('log').hidden = true;
-    api('POST', path, { password: pw }).then(function (r) {
-      $('pw').value = '';
+    api('POST', path, {}).then(function (r) {
       if (r._status === 200 && r.ok) {
         var log = $('log'); log.innerHTML = (r.steps || []).map(function (t) { return '<li>' + esc(t) + '</li>'; }).join(''); log.hidden = !(r.steps || []).length;
         if (r.manual && r.manual.length) {
@@ -781,7 +773,6 @@ PAGE_TEMPLATE = r"""<!DOCTYPE html>
   $('btn-rollback').addEventListener('click', function () {
     if (window.confirm('직전 상태로 되돌릴까요? 서버가 잠시 다시 시작됩니다.')) run('/api/admin/update/rollback', '되돌렸습니다. 서버를 다시 켜는 중입니다.');
   });
-  $('pw').addEventListener('keydown', function (e) { if (e.key === 'Enter' && !$('btn-apply').disabled) $('btn-apply').click(); });
   load(false);
 })();
 </script>
@@ -790,9 +781,11 @@ PAGE_TEMPLATE = r"""<!DOCTYPE html>
 """
 
 
-def register_updater(app, base_dir, login_required, password_ok):
+def register_updater(app, base_dir, login_required, password_ok=None):
     """대시보드 앱에 업데이트 화면/API를 붙임.
-    login_required: 대시보드의 로그인 확인 데코레이터, password_ok(str)->bool: 비밀번호 재확인 함수."""
+    login_required: 대시보드의 로그인 확인 데코레이터.
+    password_ok: 예전에는 업데이트 때 비밀번호를 한 번 더 확인하는 함수였습니다. 지금은 쓰지 않으며,
+                 예전 dashboard.py 와 함께 써도 오류가 나지 않도록 자리만 남겨 두었습니다."""
 
     base_dir = os.path.abspath(base_dir)
 
@@ -820,7 +813,8 @@ def register_updater(app, base_dir, login_required, password_ok):
         return _no_store(jsonify({"ok": False, "error": message})), status
 
     def _check_post():
-        """로그인 + CSRF + 같은 사이트 요청 + 비밀번호 재확인. 실패하면 (응답) 반환, 통과하면 None."""
+        """CSRF + 같은 사이트 요청 + JSON 형식 확인. 실패하면 (응답) 반환, 통과하면 None.
+        (로그인 확인은 각 경로의 login_required 가 맡습니다. 비밀번호를 다시 묻지는 않습니다.)"""
         sent = request.headers.get("X-CSRF-Token", "")
         expected = session.get("upd_csrf", "")
         if not expected or not hmac.compare_digest(sent.encode(), expected.encode()):
@@ -830,17 +824,6 @@ def register_updater(app, base_dir, login_required, password_ok):
             return _json_error("다른 사이트에서 온 요청은 허용되지 않습니다.", 403)
         if not request.is_json:
             return _json_error("요청 형식이 올바르지 않습니다.", 400)
-        now = time.time()
-        with _fail_lock:
-            _fail_times[:] = [t for t in _fail_times if now - t < 600]
-            if len(_fail_times) >= 5:
-                return _json_error("비밀번호를 여러 번 틀렸습니다. 10분 뒤에 다시 시도하세요.", 429)
-        pw = (request.get_json(silent=True) or {}).get("password", "")
-        if not isinstance(pw, str) or not password_ok(pw):
-            with _fail_lock:
-                _fail_times.append(now)
-            _log(base_dir, "비밀번호확인", False)
-            return _json_error("비밀번호가 올바르지 않습니다.", 403)
         return None
 
     @app.route("/admin/update")
