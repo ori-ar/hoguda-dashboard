@@ -27,6 +27,7 @@ import logging.handlers
 import math
 import os
 import queue
+import re
 import sqlite3
 import threading
 import time
@@ -853,6 +854,9 @@ TEMPLATE = """
   .chart-box { background: var(--bg-card); border-radius: 12px; padding: 20px; box-shadow: var(--card-shadow); position: relative; }
   .chart-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 32px; }
   .chart-row section { margin-bottom: 0; }
+  /* 오늘 화면 둘째 줄(카테고리 그래프 | 유입경로 주문 흐름 카드): 두 칸의 높이를 맞춤 — 키가 작은 쪽 상자를 늘려 아래 빈 공간이 생기지 않게. 한 칸으로 쌓이는 좁은 화면에서는 아무 영향 없음 */
+  .chart-row.chart-row-flow > section { display: flex; flex-direction: column; }
+  .chart-row.chart-row-flow > section > .chart-box { flex: 1 1 auto; min-height: 0; }
   .nr-stats { margin-top: 12px; font-size: 13px; color: var(--text-secondary); line-height: 1.8; }
 
   /* ---- 관심 키워드 순위 (순위 화면에서 ★로 고른 키워드만 보여 주는 읽기 전용 구역. 색만으로 구분하지 않고 글자도 함께) ---- */
@@ -1106,6 +1110,7 @@ TEMPLATE = """
   .inflow-note { margin-top: 8px; font-size: 12px; color: var(--text-faint); line-height: 1.5; }
 
   /* ---- 유입경로 흐름(막대): 건수 많은 순 상위 5개 + 펼치기, 표는 맨 아래 '자세히 보기'에 접어 둠 ---- */
+  .inflow-flow { container-type: inline-size; container-name: ifcard; }
   .inflow-flow .if-summary { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.45; color: var(--text-primary); overflow-wrap: anywhere; }
   .inflow-flow .if-summary strong { color: var(--color-blue); }
   .inflow-flow .if-total { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; font-size: 13px; color: var(--text-secondary); }
@@ -1153,7 +1158,7 @@ TEMPLATE = """
   .inflow-flow .if-detail > summary::after { content: ""; width: 6px; height: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translateY(-2px); transition: transform 150ms ease-out; }
   .inflow-flow .if-detail[open] > summary::after { transform: rotate(-135deg) translateY(-2px); }
   .inflow-flow .if-detail .table-scroll { margin-top: 10px; }
-  @media (min-width: 760px) {
+  @container ifcard (min-width: 700px) {
     .inflow-flow .if-row { grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) 150px minmax(170px, 230px); grid-template-areas: "name track nums sub"; align-items: center; gap: 0 16px; padding: 10px 0; }
     .inflow-flow .if-track { margin: 0; }
     .inflow-flow .if-sub { flex-direction: column; gap: 0; }
@@ -1613,7 +1618,7 @@ TEMPLATE = """
     </section>
   </div>
 
-  <div class="chart-row">
+  <div class="chart-row chart-row-flow">
     <section>
       <h2>{{ period_label }} 카테고리별 매출 (상품명 키워드 추정)</h2>
       <div class="chart-box">
@@ -1621,41 +1626,35 @@ TEMPLATE = """
       </div>
     </section>
 
-    <section>
-      <h2>{{ period_label }} 유입경로 TOP 10 (매출 기준)</h2>
-      <div class="chart-box">
-        <canvas id="topInflowChart"></canvas>
+    <section aria-labelledby="inflowStatsTitle">
+      <h2 id="inflowStatsTitle">{{ period_label }} 유입경로별 주문 흐름</h2>
+      <div class="chart-box inflow-flow" id="inflowFlow" data-state="loading">
+        <p class="if-summary" id="ifSummary">불러오는 중…</p>
+        <div class="if-total" id="ifTotal"></div>
+        <div class="if-body">
+          <div class="if-share" id="ifShare" aria-hidden="true"></div>
+          <ol class="if-list" id="ifList"></ol>
+          <button type="button" class="if-more" id="ifMore" aria-expanded="false" aria-controls="ifRest" hidden></button>
+          <ol class="if-list if-rest" id="ifRest" hidden></ol>
+          <div class="if-legend" id="ifLegend">
+            <span><i class="lg-bar" aria-hidden="true"></i>오늘 건수</span>
+            <span><i class="lg-tick" aria-hidden="true"></i><span id="ifLegendCmp">비교일 같은 시각 건수</span></span>
+            <span>주문이 5건 미만인 경로는 변화와 건당 금액을 판단하지 않아요</span>
+          </div>
+          <details class="if-detail" id="inflowDetail">
+            <summary>자세히 보기: 매출·건당 금액 표</summary>
+            <div class="table-scroll">
+              <table class="inflow-table">
+                <thead><tr><th>유입경로</th><th>주문 건수</th><th>매출</th><th>건당 금액</th><th id="inflowCompareHead">비교일 건당 금액</th></tr></thead>
+                <tbody id="inflowStatsBody"><tr><td colspan="5">불러오는 중…</td></tr></tbody>
+              </table>
+            </div>
+            <div class="inflow-note">건수는 주문번호 기준(평균 객단가와 같은 방식)입니다. 위 막대의 눈금은 비교일의 같은 시각(정시)까지의 건수이고, 변화가 10% 미만이거나 3건 미만이면 '비슷'으로 봅니다. '건당 금액'의 높음·낮음은 오늘 전체 평균보다 10% 이상 높거나 낮은 경우예요. 표의 비교일 건당 금액은 하루 전체 기준이라 건수·매출은 직접 비교하지 않고, 주문이 5건 미만인 경로는 증감률을 표시하지 않습니다. 한 주문 안의 상품들이 서로 다른 경로로 잡히면 경로별로 각각 세어져서, 경로별 건수의 합이 '전체'보다 몇 건 많을 수 있어요.</div>
+          </details>
+        </div>
       </div>
     </section>
   </div>
-  <section aria-labelledby="inflowStatsTitle">
-    <h2 id="inflowStatsTitle">{{ period_label }} 유입경로별 주문 흐름</h2>
-    <div class="chart-box inflow-flow" id="inflowFlow" data-state="loading">
-      <p class="if-summary" id="ifSummary">불러오는 중…</p>
-      <div class="if-total" id="ifTotal"></div>
-      <div class="if-body">
-        <div class="if-share" id="ifShare" aria-hidden="true"></div>
-        <ol class="if-list" id="ifList"></ol>
-        <button type="button" class="if-more" id="ifMore" aria-expanded="false" aria-controls="ifRest" hidden></button>
-        <ol class="if-list if-rest" id="ifRest" hidden></ol>
-        <div class="if-legend" id="ifLegend">
-          <span><i class="lg-bar" aria-hidden="true"></i>오늘 건수</span>
-          <span><i class="lg-tick" aria-hidden="true"></i><span id="ifLegendCmp">비교일 같은 시각 건수</span></span>
-          <span>주문이 5건 미만인 경로는 변화와 건당 금액을 판단하지 않아요</span>
-        </div>
-        <details class="if-detail" id="inflowDetail">
-          <summary>자세히 보기: 매출·건당 금액 표</summary>
-          <div class="table-scroll">
-            <table class="inflow-table">
-              <thead><tr><th>유입경로</th><th>주문 건수</th><th>매출</th><th>건당 금액</th><th id="inflowCompareHead">비교일 건당 금액</th></tr></thead>
-              <tbody id="inflowStatsBody"><tr><td colspan="5">불러오는 중…</td></tr></tbody>
-            </table>
-          </div>
-          <div class="inflow-note">건수는 주문번호 기준(평균 객단가와 같은 방식)입니다. 위 막대의 눈금은 비교일의 같은 시각(정시)까지의 건수이고, 변화가 10% 미만이거나 3건 미만이면 '비슷'으로 봅니다. '건당 금액'의 높음·낮음은 오늘 전체 평균보다 10% 이상 높거나 낮은 경우예요. 표의 비교일 건당 금액은 하루 전체 기준이라 건수·매출은 직접 비교하지 않고, 주문이 5건 미만인 경로는 증감률을 표시하지 않습니다. 한 주문 안의 상품들이 서로 다른 경로로 잡히면 경로별로 각각 세어져서, 경로별 건수의 합이 '전체'보다 몇 건 많을 수 있어요.</div>
-        </details>
-      </div>
-    </div>
-  </section>
   <section>
     <h2>{{ period_label }} 신규/재구매 고객비율</h2>
     <div class="chart-box">
@@ -2218,13 +2217,27 @@ TEMPLATE = """
   <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
   <script>
     // 상품명이 너무 길면 축에서 잘라 보여주고, 전체 이름은 툴팁에서 확인
+    // 그래프 왼쪽 글자: 서버가 만든 요약('short' = [케이스 종류, 기종])이 있으면 두 줄로, 없으면 기존처럼 긴 이름을 잘라서
+    function chartLabelOf(d) {
+      if (Array.isArray(d.short) && d.short.length) return d.short.slice(0, 2).map(String);
+      const n = String(d.name);
+      return n.length > 40 ? n.slice(0, 40) + '…' : n;
+    }
+
+    // 항목 하나가 차지하는 높이(px): 두 줄 요약 라벨이 하나라도 있으면 글자가 붙지 않게 더 넉넉히
+    function chartRowHeight(data, isCompare) {
+      const twoLine = data.some(d => Array.isArray(d.short) && d.short.length > 1);
+      if (twoLine) return 42;
+      return isCompare ? 38 : 30;
+    }
+
     function renderTopProductsChart(canvasId, data) {
       const isCompare = data.length > 0 && data[0].today_revenue !== undefined;
       const fullNames = data.map(d => d.name);
-      const shortNames = fullNames.map(n => n.length > 40 ? n.slice(0, 40) + '…' : n);
+      const shortNames = data.map(chartLabelOf);
 
       // 항목 개수에 맞춰 세로 폭을 압축 (비교 막대는 2개라 항목당 높이를 좀 더 줌)
-      const rowHeight = isCompare ? 38 : 30; // 막대 1(또는 2)개당 높이(px). 라벨이 겹치면 이 값을 늘리면 됩니다.
+      const rowHeight = chartRowHeight(data, isCompare); // 막대 1(또는 2)개당 높이(px). 라벨이 겹치면 chartRowHeight의 값을 늘리면 됩니다.
       const canvas = document.getElementById(canvasId);
       canvas.parentElement.style.height = Math.max(data.length * rowHeight + 30, 70) + 'px';
 
@@ -2366,7 +2379,8 @@ TEMPLATE = """
 
     window.topProductsChartInstance = renderTopProductsChart('topProductsChart', {{ top_products_json | safe }});
     window.categoryChartInstance = renderTopProductsChart('categoryChart', {{ category_json | safe }});
-    window.topInflowChartInstance = renderTopProductsChart('topInflowChart', {{ top_inflow_json | safe }});
+    window.topInflowChartInstance = document.getElementById('topInflowChart')
+      ? renderTopProductsChart('topInflowChart', {{ top_inflow_json | safe }}) : null;   // 오늘 화면에는 이 그래프가 없음(주문 흐름 카드로 대체)
     window.visitorHourlyChartInstance = renderVisitorHourlyChart(
       'visitorHourlyChart', {{ visitor_hourly_json | safe }}, {{ compare_visitor_hourly_json | safe }}
     );
@@ -2851,9 +2865,9 @@ TEMPLATE = """
         if (!chart) return;
         const isCompare = items.length > 0 && items[0].today_revenue !== undefined;
         const fullNames = items.map(d => d.name);
-        const shortNames = fullNames.map(n => n.length > 40 ? n.slice(0, 40) + '…' : n);
+        const shortNames = items.map(chartLabelOf);
 
-        const rowHeight = isCompare ? 38 : 30;
+        const rowHeight = chartRowHeight(items, isCompare);
         const canvas = document.getElementById(canvasId);
         if (canvas && canvas.parentElement) {
           canvas.parentElement.style.height = Math.max(items.length * rowHeight + 30, 70) + 'px';
@@ -5545,6 +5559,110 @@ def get_new_vs_returning(start_iso: str, end_iso: str) -> dict:
     }
 
 
+# ---- 상품명 요약(그래프 라벨용): 긴 상품명에서 '케이스 종류+수량'과 '기종'만 뽑음 ----
+_MODEL_WORD_RE = re.compile(r"(아이폰|갤럭시|아이패드|갤탭)")
+
+
+def summarize_product_name(name):
+    """긴 상품명 -> (종류, 기종) 두 줄 라벨. 예) '1+1 방탄 범퍼 젤리케이스 투명, 갤럭시Z 플립7 지플립7' -> ('방탄범퍼1+1', 'Z플립7').
+    알아보지 못하는 이름(액세서리 등)은 None을 돌려줘서 화면이 원래 이름을 그대로 쓰게 합니다. 틀리게 줄이는 것보다 안 줄이는 쪽이 안전합니다."""
+    if not isinstance(name, str):
+        return None
+    s = " ".join(name.split())
+    if not s:
+        return None
+    left, right = (s.rsplit(", ", 1) if ", " in s else (s, ""))
+    qty = None
+    m = re.fullmatch(r"(\d+)\s*매\s*입?", right)
+    if m:
+        qty, right = m.group(1) + "매", ""
+    elif re.fullmatch(r"\d+\s*개\s*입?", right):
+        return None                                     # '20개입' 같은 낱개 상품은 요약하지 않음
+    template, model_raw = left, right
+    if not model_raw:                                   # 기종이 상품명 안에 들어 있는 경우(강화유리·아이폰 전용 케이스)
+        mm = _MODEL_WORD_RE.search(left)
+        if mm:
+            template, model_raw = left[:mm.start()], left[mm.start():]
+    elif not _MODEL_WORD_RE.search(model_raw):
+        return None                                     # 쉼표 뒤가 기종이 아니면 건드리지 않음
+    t = template.replace(" ", "")
+    hinge = "힌지보호" in t
+    # --- 종류 ---
+    if "강화유리" in t or "우레탄" in t:
+        core = "우레탄필름" if "우레탄" in t else ("외부액정 강화유리" if "외부액정" in t else "강화유리")
+        if qty is None:
+            mq = re.search(r"(\d+)매", t)
+            qty = (mq.group(1) + "매") if mq else None
+        kind = core + (qty or "")
+    else:
+        if "방탄" in t and "범퍼" in t:
+            core = "맥세이프 방탄범퍼" if "맥세이프" in t else "방탄범퍼"
+        elif "리얼슬림" in t:
+            core = "리얼슬림"
+        elif "카드" in t:
+            core = "카드수납 젤리"
+        elif "슬림" in t and "젤리" in t:
+            core = "슬림젤리"
+        elif "슬림" in t and "하드" in t:
+            core = "생폰 슬림하드" if "생폰" in t else "슬림하드"
+        elif "젤리" in t:
+            core = "젤리"
+        elif "맥세이프" in t and "케이스" in t:
+            core = "맥세이프 케이스"
+        else:
+            return None
+        prefix = ""
+        if core in ("방탄범퍼", "맥세이프 방탄범퍼") and "렌즈" in t:
+            prefix = "렌즈보호 "
+        elif core == "슬림젤리" and "풀커버" in t:
+            prefix = "풀커버 "
+        elif core == "맥세이프 케이스":
+            mb = re.search(r"2배자[력석]", t)
+            prefix = (mb.group(0) + " ") if mb else ""
+        kind = prefix + core + ("1+1" if "1+1" in t else "")
+    # --- 기종 ---
+    extras = []
+    mdl = model_raw
+    if mdl and "(외부액정)" in mdl and kind.startswith("강화유리"):
+        kind = "외부액정 " + kind                           # '… 폴드8 (외부액정)' 처럼 기종 쪽에 적힌 경우
+        mdl = mdl.replace("(외부액정)", " ")
+    if mdl:
+        if re.match(r"^\(렌즈개방\s*일반형\)", mdl):
+            mdl = re.sub(r"^\(렌즈개방\s*일반형\)\s*", "", mdl)
+            extras.append("렌즈개방")
+        if "힌지보호" in mdl:
+            mdl = re.sub(r"\(?힌지보호형?\)?", " ", mdl)
+            hinge = True
+        mdl = re.sub(r"\s*지(?:폴드|플립)\S*", "", mdl)      # 'Z 폴드7 지폴드7'의 뒤쪽 별칭
+        mdl = re.sub(r"^갤럭시\s*Z\s*", "Z", mdl)             # '갤럭시Z 플립7' -> 'Z플립7'
+        mdl = " ".join(mdl.split())
+        if not mdl:
+            return None
+    else:
+        mdl = "기종 선택" if "케이스선택기종" in t or "선택기종" in t else ""
+    if hinge:
+        extras.append("힌지보호")
+    model = (mdl + (" " + " ".join(extras) if extras else "")).strip()
+    return kind, model
+
+
+def attach_short_names(items):
+    """상품 그래프 항목마다 짧은 라벨 'short': [종류, 기종]을 붙임(그래프 왼쪽 글자가 잘리지 않게). 원래 이름 'name'은 그대로 둡니다(툴팁용).
+    요약하지 못했거나, 같은 그래프 안에서 서로 다른 상품이 똑같은 요약이 되면 요약을 붙이지 않아 원래 이름이 쓰입니다(헷갈리지 않게)."""
+    shorts = []
+    for it in items:
+        r = summarize_product_name(it.get("name")) if it.get("name") != "기타" else None
+        shorts.append(r)
+    count = {}
+    for r in shorts:
+        if r is not None:
+            count[r] = count.get(r, 0) + 1
+    for it, r in zip(items, shorts):
+        if r is not None and count[r] == 1:
+            it["short"] = [x for x in r if x]
+    return items
+
+
 def get_top_products(start_iso: str, end_iso: str, limit: int = 10) -> list:
     """구간 내 매출 기준 상위 N개 상품 (상품명 기준 그룹핑)"""
     conn = get_connection()
@@ -5562,7 +5680,7 @@ def get_top_products(start_iso: str, end_iso: str, limit: int = 10) -> list:
     )
     rows = cur.fetchall()
     conn.close()
-    return [{"name": name, "revenue": rev} for name, rev in rows]
+    return attach_short_names([{"name": name, "revenue": rev} for name, rev in rows])
 
 
 def get_top_inflow_paths(start_iso: str, end_iso: str, limit: int = 10) -> list:
@@ -5648,6 +5766,8 @@ def get_top_grouped_with_compare(
         for name, rev in top_rows
     ]
     items.append({"name": others_label, "today_revenue": others_today, "compare_revenue": others_compare})
+    if group_expr == "product_name":
+        attach_short_names(items)
     return items
 
 
@@ -7309,9 +7429,6 @@ def get_live_snapshot(
         result["top_products"] = get_top_grouped_with_compare(
             "product_name", start_iso, end_iso, compare_start_str, compare_end_str
         )
-        result["top_inflow"] = get_top_grouped_with_compare(
-            "COALESCE(inflow_path, '(알 수 없음)')", start_iso, end_iso, compare_start_str, compare_end_str
-        )
         result["category"] = get_category_breakdown_with_compare(start_iso, end_iso, compare_start_str, compare_end_str)
 
         result["comparison_total_yesterday"] = get_day_comparison(now, data["total_gross"], 1, "어제")
@@ -7784,11 +7901,7 @@ def render_period_page(
         top_products_json = json.dumps(
             get_top_grouped_with_compare("product_name", start_iso, end_iso, compare_start_str, compare_end_str)
         )
-        top_inflow_json = json.dumps(
-            get_top_grouped_with_compare(
-                "COALESCE(inflow_path, '(알 수 없음)')", start_iso, end_iso, compare_start_str, compare_end_str
-            )
-        )
+        top_inflow_json = "[]"   # 오늘 화면의 '유입경로 TOP 10' 그래프는 '유입경로별 주문 흐름' 카드로 대체됨
         category_json = json.dumps(
             get_category_breakdown_with_compare(start_iso, end_iso, compare_start_str, compare_end_str)
         )
