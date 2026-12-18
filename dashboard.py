@@ -843,80 +843,6 @@ TEMPLATE = """
   .chart-row section { margin-bottom: 0; }
   .nr-stats { margin-top: 12px; font-size: 13px; color: var(--text-secondary); line-height: 1.8; }
 
-  /* ---- 순위 연결: 매출 큰 상품 순위 경보 / 현재 순위 표 / 최근 결제 건 순위 배지 (읽기 전용 표시, 색만으로 구분하지 않고 글자도 함께) ---- */
-  .rk-alert { margin: 0 0 16px; padding: 14px 16px; border-radius: 12px; background: var(--bg-card); box-shadow: var(--card-shadow);
-              border-left: 5px solid var(--lv-bar, #9aa0a6); }
-  .rk-alert[hidden], .rk-top[hidden] { display: none; }
-  .rk-alert[data-level="ok"] { --lv-bar: #03c75a; --lv-fg: #047a38; }
-  .rk-alert[data-level="alert"] { --lv-bar: #e0475a; --lv-fg: #b3202f; }
-  .rk-alert[data-level="stale"] { --lv-bar: #f0a500; --lv-fg: #8a5a00; }
-  [data-theme="dark"] .rk-alert[data-level="ok"] { --lv-bar: #4ade80; --lv-fg: #6ee7a0; }
-  [data-theme="dark"] .rk-alert[data-level="alert"] { --lv-bar: #ff6b7d; --lv-fg: #ff9aa6; }
-  [data-theme="dark"] .rk-alert[data-level="stale"] { --lv-bar: #fbbf24; --lv-fg: #fcd34d; }
-  .rk-alert-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
-  .rk-alert-title { font-size: 14px; font-weight: 700; color: var(--lv-fg, var(--text-primary)); line-height: 1.5; }
-  .rk-alert-asof { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  .rk-alert-link { margin-left: auto; font-size: 12px; color: var(--color-blue); text-decoration: none; min-height: 32px; padding: 0 4px; display: inline-flex; align-items: center; }
-  .rk-alert-link:hover { text-decoration: underline; }
-  .rk-alert-note { margin: 6px 0 0; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
-  .rk-alert-list { list-style: none; margin: 8px 0 0; padding: 0; }
-  .rk-alert-list li { padding: 8px 0; border-top: 1px solid var(--border-light); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-  .rk-alert-list li:first-child { border-top: 0; padding-top: 2px; }
-  .rk-alert-prod { flex: 1 1 220px; min-width: 0; font-size: 14px; font-weight: 700; color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; word-break: keep-all; }
-  .rk-alert-prod:hover { text-decoration: underline; }
-  .rk-alert-detail { font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; line-height: 1.6; }
-  .rk-alert-detail b { color: var(--text-primary); }
-  .rk-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #ffe1e5; color: #b3202f; margin-right: 4px; white-space: nowrap; }
-  [data-theme="dark"] .rk-tag { background: rgba(224,71,90,0.2); color: #ff9aa6; }
-  .rk-more { font-size: 12px; color: var(--text-muted); margin: 6px 0 0; }
-  .rk-pill { display: inline-block; min-width: 44px; text-align: center; padding: 2px 9px; border-radius: 999px; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
-             background: var(--table-header-bg); color: var(--text-primary); }
-  .rk-pill b { font-weight: 800; }
-  .rk-pill.t0 { background: #e6f7ed; color: #047a38; }
-  .rk-pill.t1 { background: #eef8f1; color: #047a38; }
-  .rk-pill.t2 { background: #eef0f6; color: var(--text-primary); }
-  [data-theme="dark"] .rk-pill.t2 { background: rgba(255,255,255,0.09); }
-  .rk-pill.t3 { background: #fff4d6; color: #8a5a00; }
-  .rk-pill.t4 { background: #ffe1e5; color: #b3202f; font-size: 12px; }
-  .rk-pill.t5 { background: transparent; color: var(--text-faint); font-weight: 500; font-size: 12px; padding-left: 0; padding-right: 0; }
-  [data-theme="dark"] .rk-pill.t0 { background: rgba(3,199,90,0.2); color: #6ee7a0; }
-  [data-theme="dark"] .rk-pill.t1 { background: rgba(3,199,90,0.12); color: #6ee7a0; }
-  [data-theme="dark"] .rk-pill.t3 { background: rgba(251,191,36,0.16); color: #fcd34d; }
-  [data-theme="dark"] .rk-pill.t4 { background: rgba(224,71,90,0.2); color: #ff9aa6; }
-  .rk-dl { margin-left: 6px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .rk-dl.up { color: #c42020; } .rk-dl.down { color: #2450c4; } .rk-dl.flat { color: var(--text-faint); font-weight: 500; }
-  [data-theme="dark"] .rk-dl.up { color: #ff8a8a; } [data-theme="dark"] .rk-dl.down { color: #8fb0ff; }
-  .rk-top { margin-top: 0; }
-  .rk-top-note { margin: -4px 0 10px; font-size: 12px; color: var(--text-faint); line-height: 1.5; }
-  .rk-top .table-scroll table { min-width: 0; }
-  .rk-top-table th, .rk-top-table td { vertical-align: middle; }
-  .rk-top-table th.r, .rk-top-table td.r { text-align: right; }
-  .rk-top-table td.rk-prod { min-width: 0; }
-  .rk-top-table .rk-pname { display: block; font-weight: 600; max-width: 38ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .rk-top-table .rk-kw { display: block; margin-top: 2px; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
-  .rk-top-table .rk-kw a { color: var(--color-blue); text-decoration: none; }
-  .rk-top-table .rk-kw a:hover { text-decoration: underline; }
-  .rk-top-table .rk-sub { display: block; margin-top: 2px; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  .rk-top-table td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .rk-top-table tr.rk-flag td { background: rgba(224,71,90,0.07); }
-  .rk-top-table td.rk-rankcell { white-space: nowrap; }
-  .rk-foot { margin: 8px 2px 0; font-size: 12px; color: var(--text-faint); line-height: 1.6; }
-  .rk-foot a { color: var(--color-blue); text-decoration: none; }
-  .rk-col { display: none; }
-  table.rk-on .rk-col { display: table-cell; }
-  td.rk-cell { white-space: nowrap; }
-  .table-scroll table.rk-on { min-width: 680px; }
-  tr.row-canceled td.rk-cell { text-decoration: none; opacity: 0.6; }
-  @media (max-width: 640px) {
-    .rk-alert { padding: 12px 14px; }
-    .rk-alert-prod { flex-basis: 100%; }
-    .rk-top-table th, .rk-top-table td { padding: 9px 10px; }
-    .rk-top-table .rk-pname { max-width: none; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.4; }
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .rk-alert { transition: border-color 160ms ease-out; }
-  }
-
   /* ---- 판매 속도 점검 / 마감 예상 / 유입경로 건당 금액 (색만으로 구분하지 않고 글자 라벨을 항상 함께 표시) ---- */
   .pace-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
   .pace-card { background: var(--bg-card); border-radius: 12px; padding: 18px 20px; box-shadow: var(--card-shadow);
@@ -1471,17 +1397,6 @@ TEMPLATE = """
     {% endif %}
   </div>
 
-  <section class="rk-alert" id="rkAlert" data-level="ok" aria-labelledby="rkAlertTitle" aria-live="polite" hidden>
-    <div class="rk-alert-head">
-      <span class="rk-alert-title" id="rkAlertTitle"></span>
-      <span class="rk-alert-asof" id="rkAlertAsOf"></span>
-      <a class="rk-alert-link" href="/rank">키워드 순위 화면</a>
-    </div>
-    <p class="rk-alert-note" id="rkAlertNote" hidden></p>
-    <ul class="rk-alert-list" id="rkAlertList"></ul>
-    <p class="rk-more" id="rkAlertMore" hidden></p>
-  </section>
-
   {% if page == 'today' %}
   <section>
     <h2>{{ period_label }} 시간대별 매출/환불</h2>
@@ -1509,18 +1424,6 @@ TEMPLATE = """
       </div>
     </section>
   </div>
-
-  <section class="rk-top" id="rkTopSection" aria-labelledby="rkTopTitle" hidden>
-    <h2 id="rkTopTitle">매출 큰 상품의 현재 순위 <span class="rk-alert-asof" id="rkTopAsOf"></span></h2>
-    <div class="rk-top-note">최근 7일 결제금액(취소·반품 제외) 상위 상품입니다. 순위는 일반순위(광고 제외)이고, 대표 키워드의 최신 값입니다.</div>
-    <div class="table-scroll">
-    <table class="rk-top-table">
-      <thead><tr><th>상품 / 대표 키워드</th><th class="r">7일 결제금액</th><th>현재 순위</th></tr></thead>
-      <tbody id="rkTopBody"></tbody>
-    </table>
-    </div>
-    <p class="rk-foot" id="rkTopFoot"></p>
-  </section>
 
   <div class="chart-row">
     <section>
@@ -1711,12 +1614,11 @@ TEMPLATE = """
     <h2>{{ period_label }} 결제 건 - 최근 변경분 20건</h2>
     <div class="table-scroll">
     <table>
-      <tr><th>상품명</th><th class="rk-col">순위</th><th>수량</th><th>결제금액</th><th>상태</th><th>결제일시</th></tr>
+      <tr><th>상품명</th><th>수량</th><th>결제금액</th><th>상태</th><th>결제일시</th></tr>
       <tbody id="recentOrdersBody">
       {% for row in recent_orders %}
       <tr class="{{ 'row-canceled' if row[3] == 'CANCELED' else '' }}">
         <td class="product-name">{{ row[0] }}</td>
-        <td class="rk-col rk-cell" data-pid="{{ row[6] or '' }}"></td>
         <td>{{ row[1] }}</td>
         <td>{{ "{:,}".format(row[2] or 0) }}원</td>
         <td class="status-cell"><span class="status-badge {{ 'status-canceled' if row[3] == 'CANCELED' else '' }}">{{ row[4] }}</span></td>
@@ -1724,7 +1626,7 @@ TEMPLATE = """
       </tr>
       {% endfor %}
       {% if not recent_orders %}
-      <tr><td colspan="6" style="color:#999;">해당 기간에 결제된 주문이 없습니다.</td></tr>
+      <tr><td colspan="5" style="color:#999;">해당 기간에 결제된 주문이 없습니다.</td></tr>
       {% endif %}
       </tbody>
     </table>
@@ -2824,7 +2726,7 @@ TEMPLATE = """
         const tbody = document.getElementById('recentOrdersBody');
         if (!tbody) return;
         if (!rows || rows.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="6" style="color:#999;">해당 기간에 결제된 주문이 없습니다.</td></tr>';
+          tbody.innerHTML = '<tr><td colspan="5" style="color:#999;">해당 기간에 결제된 주문이 없습니다.</td></tr>';
           return;
         }
         let html = '';
@@ -2832,7 +2734,6 @@ TEMPLATE = """
           const isCanceled = row[3] === 'CANCELED';
           html += '<tr class="' + (isCanceled ? 'row-canceled' : '') + '">' +
             '<td class="product-name">' + escapeHTML(row[0]) + '</td>' +
-            '<td class="rk-col rk-cell" data-pid="' + escapeHTML(row[6] || '') + '"></td>' +
             '<td>' + row[1] + '</td>' +
             '<td>' + (row[2] || 0).toLocaleString() + '원</td>' +
             '<td class="status-cell"><span class="status-badge ' + (isCanceled ? 'status-canceled' : '') + '">' + escapeHTML(row[4]) + '</span></td>' +
@@ -2840,120 +2741,7 @@ TEMPLATE = """
             '</tr>';
         });
         tbody.innerHTML = html;
-        safeUpdate(rkRenderCells);
       }
-
-      // ---- 순위 연결 (읽기 전용 표시): 매출 큰 상품의 순위 경보 / 현재 순위 표 / 최근 결제 건 순위 배지 ----
-      let RANK_PANEL = {{ rank_panel_json | safe }};
-
-      function rkTier(r) { return r <= 3 ? 0 : r <= 10 ? 1 : r <= 30 ? 2 : r <= 100 ? 3 : 4; }
-      function rkPill(b) {
-        if (!b || !b.has) return '<span class="rk-pill t5">측정 없음</span>';
-        if (b.o) return '<span class="rk-pill t5">200위 밖</span>';
-        return '<span class="rk-pill t' + rkTier(b.r) + '"><b>' + b.r + '</b>위</span>';
-      }
-      // 어제 같은 시각 대비 (순위 화면과 같은 규칙: 순위가 좋아지면 ▲ 빨강, 나빠지면 ▼ 파랑, 200위 밖이 끼면 계단 수 대신 글자)
-      function rkDeltaInfo(b) {
-        if (!b || !b.has || !b.phas) return null;
-        if (b.o && b.po) return { t: '권외 유지', cls: 'flat', label: '200위 밖 유지', num: false };
-        if (!b.o && b.po) return { t: '▲ 권외탈출', cls: 'up', label: '200위 밖에서 ' + b.r + '위로 상승', num: false };
-        if (b.o && !b.po) return { t: '▼ 권외', cls: 'down', label: b.pr + '위에서 200위 밖으로 하락', num: false };
-        const d = b.pr - b.r;
-        if (d > 0) return { t: '▲ ' + d, cls: 'up', label: d + '계단 상승', num: true };
-        if (d < 0) return { t: '▼ ' + (-d), cls: 'down', label: (-d) + '계단 하락', num: true };
-        return { t: '유지', cls: 'flat', label: '어제와 같은 순위', num: true };
-      }
-      function rkDelta(b, numericOnly) {
-        const d = rkDeltaInfo(b);
-        if (!d || (numericOnly && !d.num)) return '';
-        return '<span class="rk-dl ' + d.cls + '">' + d.t + '</span>';
-      }
-      function rkWord(r, o, has) { return !has ? '측정 없음' : (o ? '200위 밖' : r + '위'); }
-      function rkPhrase(b) {
-        let t = b.keyword + ' ' + rkWord(b.r, b.o, b.has);
-        const d = rkDeltaInfo(b);
-        if (d) t += ', 어제 같은 시각 대비 ' + d.label;
-        return t;
-      }
-      function rkWon(n) { return (Number(n) || 0).toLocaleString() + '원'; }
-      function rkRankUrl(id) { return '/rank?open=' + encodeURIComponent(id); }
-
-      function rkRenderCells() {
-        const cells = document.querySelectorAll('td.rk-cell');
-        const tables = new Set();
-        const on = !!(RANK_PANEL && RANK_PANEL.show);
-        cells.forEach(td => {
-          const table = td.closest('table'); if (table) tables.add(table);
-          const b = on && RANK_PANEL.badges ? RANK_PANEL.badges[td.getAttribute('data-pid')] : null;
-          if (!b) { td.innerHTML = ''; return; }
-          td.innerHTML = '<a href="' + rkRankUrl(b.id) + '" style="text-decoration:none;color:inherit" title="' + escapeHTML(rkPhrase(b)) + '" aria-label="' + escapeHTML(rkPhrase(b)) + '">' + rkPill(b) + rkDelta(b) + '</a>';
-        });
-        document.querySelectorAll('#recentOrdersBody').forEach(tb => { const t = tb.closest('table'); if (t) tables.add(t); });
-        tables.forEach(t => t.classList.toggle('rk-on', on));
-      }
-
-      function rkRenderAlert() {
-        const box = document.getElementById('rkAlert'); if (!box) return;
-        const p = RANK_PANEL;
-        if (!p || !p.show) { box.hidden = true; return; }
-        const title = document.getElementById('rkAlertTitle'), asof = document.getElementById('rkAlertAsOf');
-        const note = document.getElementById('rkAlertNote'), list = document.getElementById('rkAlertList'), more = document.getElementById('rkAlertMore');
-        const total = p.alerts_total || 0;
-        let level = 'ok', text = '', noteText = '';
-        if (p.state === 'stale') { level = 'stale'; text = '순위 수집이 멈춰 있어 순위 경보를 낼 수 없습니다'; noteText = p.message || ''; }
-        else if (p.orders_ok === false) { level = 'stale'; text = '주문 데이터를 읽지 못해 순위 경보를 낼 수 없습니다'; }
-        else if (total > 0) { level = 'alert'; text = '매출 큰 상품 순위 경보 ' + total + '건'; }
-        else { level = 'ok'; text = '매출 큰 상품 ' + (p.items ? p.items.length : 0) + '개 순위 이상 없음'; }
-        if (level !== 'stale' && p.level !== 'ok' && p.message) noteText = p.message;
-        box.setAttribute('data-level', level);
-        title.textContent = text;
-        asof.textContent = p.as_of_label ? (p.as_of_label + ' 기준') : '';
-        note.hidden = !noteText; note.textContent = noteText;
-        let html = '';
-        (p.alerts || []).forEach(a => {
-          const tag = a.kind === 'out10' ? '10위 밖으로 밀림' : (a.size + '계단 하락');
-          html += '<li><a class="rk-alert-prod" href="' + rkRankUrl(a.id) + '">' + escapeHTML(a.name) + '</a>' +
-            '<span class="rk-alert-detail"><span class="rk-tag">' + escapeHTML(tag) + '</span>' + escapeHTML(a.keyword) + ' ' +
-            '<b>' + rkWord(a.pr, a.po, a.phas) + '</b> → <b>' + rkWord(a.r, a.o, a.has) + '</b>' + rkDelta(a, true) +
-            ' <span style="color:var(--text-muted)">(7일 매출 ' + a.rank_no + '위)</span></span></li>';
-        });
-        list.innerHTML = html; list.hidden = !html;
-        if (p.alerts_more > 0) { more.hidden = false; more.textContent = '그 밖에 ' + p.alerts_more + '건이 더 있습니다. 순위 화면의 ‘주의가 필요한 키워드’에서 볼 수 있습니다.'; }
-        else { more.hidden = true; more.textContent = ''; }
-        box.hidden = false;
-      }
-
-      function rkRenderTop() {
-        const sec = document.getElementById('rkTopSection'); if (!sec) return;
-        const p = RANK_PANEL;
-        if (!p || !p.show || !p.items || p.items.length === 0) { sec.hidden = true; return; }
-        document.getElementById('rkTopAsOf').textContent = p.as_of_label ? (p.as_of_label + ' 기준') : '';
-        let html = '';
-        p.items.forEach(it => {
-          const k = it.kw;
-          let kwLine, rankCell;
-          if (!it.tracked || !k) {
-            kwLine = '<span class="rk-kw">순위 추적 안 함</span>';
-            rankCell = '<span class="rk-pill t5">-</span>';
-          } else {
-            kwLine = '<span class="rk-kw"><a href="' + rkRankUrl(k.id) + '">' + escapeHTML(k.keyword) + '</a>' + (it.more > 0 ? ' 외 ' + it.more + '개' : '') + '</span>';
-            const flag = it.flag === 'out10' ? '<span class="rk-tag">10위 밖으로 밀림</span>' : (it.flag === 'drop' ? '<span class="rk-tag">하락 경보</span>' : '');
-            rankCell = rkPill(k) + rkDelta(k) + (flag ? '<br>' + flag : '');
-          }
-          html += '<tr class="' + (it.flag ? 'rk-flag' : '') + '">' +
-            '<td class="rk-prod"><span class="rk-pname" title="' + escapeHTML(it.name) + '">' + escapeHTML(it.name) + '</span>' + kwLine + '</td>' +
-            '<td class="r num">' + rkWon(it.rev7) + '<span class="rk-sub">오늘 ' + rkWon(it.rev_today) + '</span></td>' +
-            '<td class="rk-rankcell">' + rankCell + '</td></tr>';
-        });
-        document.getElementById('rkTopBody').innerHTML = html;
-        const foot = document.getElementById('rkTopFoot');
-        const untracked = p.items.filter(it => !it.tracked).length;
-        foot.innerHTML = '순위는 1시간마다 갱신됩니다(측정 후 약 20분 뒤 반영).' + (untracked > 0 ? ' 순위를 추적하지 않는 상품이 ' + untracked + '개 있습니다.' : '') +
-          ' <a href="/rank">키워드 순위 전체 보기</a>';
-        sec.hidden = false;
-      }
-
-      function rkRenderAll() { safeUpdate(rkRenderAlert); safeUpdate(rkRenderTop); safeUpdate(rkRenderCells); }
 
       function updateVisitorStats(stats) {
         const valueEl = document.getElementById('recentVisitorValue');
@@ -3426,8 +3214,6 @@ TEMPLATE = """
         try { fn(); } catch (e) { console.warn('추가 카드 갱신 오류:', e); }
       }
 
-      rkRenderAll();   // 처음 화면: 서버가 실어 보낸 순위 정보로 한 번 그림
-
       async function refresh() {
         // 서버가 느려졌을 때 응답 없는 요청이 쌓이지 않도록 20초가 넘으면 포기하고 재시도 흐름으로 넘김
         const ctrl = new AbortController();
@@ -3449,9 +3235,7 @@ TEMPLATE = """
           updateTopChart(window.topProductsChartInstance, 'topProductsChart', data.top_products);
           updateTopChart(window.categoryChartInstance, 'categoryChart', data.category);
           updateTopChart(window.topInflowChartInstance, 'topInflowChart', data.top_inflow);
-          RANK_PANEL = data.rank_panel || null;
           updateRecentOrders(data.recent_orders);
-          rkRenderAll();
 
           if (PAGE === 'today') {
             setText('nextUpdateText', data.next_update);
@@ -4983,7 +4767,7 @@ def get_period_summary(start_iso: str, end_iso: str) -> dict:
     cur.execute(
         f"""
         SELECT product_name, quantity, {ADJUSTED_AMOUNT_SQL}, product_order_status, {STATUS_LABEL_CASE},
-               REPLACE(substr(payment_date, 1, 19), 'T', ' ') AS payment_date_display, product_id
+               REPLACE(substr(payment_date, 1, 19), 'T', ' ') AS payment_date_display
         FROM product_orders
         WHERE payment_date >= ? AND payment_date < ?
         ORDER BY payment_date DESC
@@ -6843,38 +6627,6 @@ def get_new_order_feed(now):
     ]
 
 
-try:
-    import rank_insight
-except ImportError:
-    rank_insight = None
-_rank_panel_error_logged = False
-
-
-def get_rank_panel(now):
-    """오늘·최근 30분 화면에 붙일 순위 정보 (매출 큰 상품의 현재 순위, 순위 경보, 최근 결제 건 순위 배지).
-    순위 수집이 아직 없거나 읽는 중 문제가 생기면 None - 화면의 다른 부분에는 영향을 주지 않습니다."""
-    global _rank_panel_error_logged
-    if rank_insight is None:
-        return None
-    try:
-        panel = rank_insight.build_panel(get_connection, ADJUSTED_AMOUNT_SQL, now)
-    except Exception as e:  # 순위 때문에 대시보드가 멈추면 안 되므로 모든 예외를 삼킴
-        if not _rank_panel_error_logged:
-            _rank_panel_error_logged = True
-            print(f"순위 패널 꺼짐(읽기 오류): {type(e).__name__}")
-        return None
-    return panel if panel.get("show") else None
-
-
-def rank_panel_as_script_json(panel) -> str:
-    """<script> 안에 그대로 넣어도 안전한 JSON (상품명에 </script> 같은 글자가 있어도 깨지지 않게)"""
-    return (
-        json.dumps(panel, ensure_ascii=False)
-        .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
-        .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-    )
-
-
 def get_live_snapshot(
     period: str, compare_mode: str = "yesterday", compare_date_str: str = None, settle_date_str: str = None
 ) -> dict:
@@ -6894,7 +6646,6 @@ def get_live_snapshot(
         "return_amount": data["return_amount"],
         "return_count": data["return_count"],
         "recent_orders": data["recent_orders"],
-        "rank_panel": get_rank_panel(now),
     }
 
     if period == "today":
@@ -7458,7 +7209,6 @@ def render_period_page(
         visitor_window_comparison_week=visitor_window_comparison_week,
         next_update=next_update,
         refresh_seconds=refresh_seconds,
-        rank_panel_json=rank_panel_as_script_json(get_rank_panel(now)),
     )
 
 
