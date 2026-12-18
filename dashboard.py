@@ -851,56 +851,82 @@ TEMPLATE = """
   [data-theme="dark"] .rkp-note.warn { background: #3a3014; color: #ffd479; }
   .rkp .table-scroll table { min-width: 0; }
   .rkp-table { table-layout: fixed; }
-  .rkp-table col.k1 { width: 92px; } .rkp-table col.k2 { width: 120px; } .rkp-table col.k3 { width: 190px; } .rkp-table col.k4 { width: 140px; }
+  /* 칸 순서: 순위(어제 대비) -> 키워드 -> 그래프(남는 폭을 모두 차지) -> 24시간 범위. 순위를 키워드 바로 앞에 붙여 한눈에 읽히게 함 */
+  .rkp-table col.k1 { width: 168px; } .rkp-table col.k2 { width: 270px; } .rkp-table col.k4 { width: 88px; }
   .rkp-table th, .rkp-table td { vertical-align: middle; white-space: nowrap; }
+  .rkp-table tbody td { padding: 4px 8px; }
+  .rkp-table thead th { padding: 8px; }
+  .rkp-h-short { display: none; }
+  .rkp-rkbox { display: flex; align-items: center; gap: 6px; }
+  .rkp-rkbox .rk-dl { min-width: 60px; text-align: left; }
+  .rkp-table td.rkp-rk { text-align: left; }
   .rkp-table th.c, .rkp-table td.c { text-align: center; }
   .rkp-table th.r, .rkp-table td.r { text-align: right; }
   .rkp-table td.rkp-kw { white-space: normal; min-width: 0; }
-  .rkp-kwlink { display: block; font-weight: 700; color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; line-height: 1.4; }
+  .rkp-kwlink { display: block; font-weight: 700; font-size: 14px; color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; line-height: 1.25; }
   .rkp-kwlink:hover { text-decoration: underline; }
   .rkp-kwlink:focus-visible, .rkp-foot a:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; border-radius: 4px; }
-  .rkp-pname { display: block; margin-top: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-muted); }
-  .rkp-sub { display: block; margin-top: 2px; font-size: 11px; color: var(--text-faint); }
+  .rkp-pname { display: block; margin-top: 1px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; line-height: 1.25; color: var(--text-muted); }
+  .rkp-sub { display: block; margin-top: 1px; font-size: 11px; line-height: 1.2; color: var(--text-faint); }
   .rkp-range { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .rkp-foot { margin: 8px 2px 0; font-size: 12px; color: var(--text-faint); line-height: 1.6; }
   .rkp-foot, .rkp-note { word-break: keep-all; overflow-wrap: anywhere; }
   .rkp-foot a { color: var(--color-blue); text-decoration: none; }
-  svg.rkp-sp { display: block; margin: 0 auto; width: 150px; height: auto; overflow: visible; }
-  .rkp-sp path { fill: none; stroke: var(--color-blue); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
-  .rkp-sp .sp-last { fill: var(--color-blue); }
-  .rkp-sp .sp-out { fill: #d92b2b; }
-  .rk-pill { display: inline-block; min-width: 56px; text-align: center; padding: 3px 10px; border-radius: 9px; font-size: 18px; font-weight: 800; line-height: 1.25; font-variant-numeric: tabular-nums; white-space: nowrap; background: var(--table-header-bg); color: var(--text-primary); }
-  .rk-pill small { font-size: 11.5px; font-weight: 700; }
+  svg.rkp-sp { display: block; width: 100%; height: 30px; overflow: visible; }
+  .rkp-sp path { fill: none; stroke: var(--color-blue); stroke-width: 1.8px; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  .rkp-sp path.sp-last { stroke-width: 7px; stroke: var(--color-blue); }       /* 마지막 점: 길이 0에 가까운 선 + 둥근 끝 -> 그림이 가로로 늘어나도 동그란 점 */
+  .rkp-sp path.sp-last.t1 { stroke: #0a9b4b; } .rkp-sp path.sp-last.t2 { stroke: #e0a800; } .rkp-sp path.sp-last.t3 { stroke: #f07a00; }
+  .rkp-sp path.sp-last.t4 { stroke: #e0453a; } .rkp-sp path.sp-last.t5 { stroke: #b3261e; }
+  [data-theme="dark"] .rkp-sp path.sp-last.t1 { stroke: #4ade80; } [data-theme="dark"] .rkp-sp path.sp-last.t2 { stroke: #facc15; } [data-theme="dark"] .rkp-sp path.sp-last.t3 { stroke: #fb923c; }
+  [data-theme="dark"] .rkp-sp path.sp-last.t4 { stroke: #f87171; } [data-theme="dark"] .rkp-sp path.sp-last.t5 { stroke: #ef4444; }
+  .rkp-sp path.sp-out { stroke: #d92b2b; stroke-width: 4px; }
+  .rk-pill { display: inline-block; min-width: 68px; text-align: center; padding: 2px 10px; border-radius: 9px; font-size: 22px; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; background: var(--table-header-bg); color: var(--text-primary); }
+  .rk-pill small { font-size: 13px; font-weight: 700; }
   /* 순위 구간 5단계 (키워드 순위 화면과 같은 색): 1~3 순조로움 / 4~12 작은 경고 / 13~20 중간 경고 / 21~40 위험 / 41~·200위 밖 심각 */
   .rk-pill.t1 { background: rgba(3,162,74,0.14); color: #026b30; }
   .rk-pill.t2 { background: #fff3c4; color: #7a5800; }
   .rk-pill.t3 { background: #ffddb8; color: #8f3f00; }
   .rk-pill.t4 { background: #ffc9c4; color: #a3180f; }
   .rk-pill.t5 { background: #b3261e; color: #ffffff; }
-  .rk-pill.out { font-size: 13px; min-width: 0; }
+  .rk-pill.out { font-size: 14px; }
   .rk-pill.t0 { background: transparent; color: var(--text-faint); font-weight: 500; font-size: 12px; min-width: 0; }
   [data-theme="dark"] .rk-pill.t1 { background: rgba(74,222,128,0.16); color: #4ade80; }
   [data-theme="dark"] .rk-pill.t2 { background: rgba(250,204,21,0.16); color: #fde047; }
   [data-theme="dark"] .rk-pill.t3 { background: rgba(251,146,60,0.2); color: #fdba74; }
   [data-theme="dark"] .rk-pill.t4 { background: rgba(248,113,113,0.22); color: #fca5a5; }
   [data-theme="dark"] .rk-pill.t5 { background: #d93a3a; color: #ffffff; }
-  .rkp-sparklink { display: block; padding: 4px 2px; border-radius: 8px; color: inherit; text-decoration: none; touch-action: manipulation; transition: background-color 120ms ease; }
+  .rkp-table tbody td.rkp-gc { padding: 0 4px; }
+  .rkp-sparklink { display: block; padding: 6px 4px; border-radius: 8px; color: inherit; text-decoration: none; touch-action: manipulation; transition: background-color 120ms ease; }
   .rkp-sparklink:active { background: var(--table-header-bg); }
   @media (hover: hover) and (pointer: fine) { .rkp-sparklink:hover { background: var(--table-header-bg); } }
   .rkp-sparklink:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
-  .rk-dl { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rk-dl { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .rk-dl.up { color: #c42020; } .rk-dl.down { color: #2450c4; } .rk-dl.flat { color: var(--text-faint); font-weight: 500; }
   [data-theme="dark"] .rk-dl.up { color: #ff8a8a; } [data-theme="dark"] .rk-dl.down { color: #8fb0ff; }
+  @media (max-width: 900px) {
+    .rkp-table col.k1 { width: 150px; } .rkp-table col.k2 { width: 220px; } .rkp-table col.k4 { width: 76px; }
+    .rkp-rkbox .rk-dl { min-width: 52px; font-size: 12px; }
+    .rk-pill { min-width: 60px; font-size: 20px; }
+  }
   @media (max-width: 640px) {
     .rkp-hide-m { display: none; }
-    svg.rkp-sp { width: 88px; }
-    .rkp-table col.k1 { width: 76px; } .rkp-table col.k2 { width: 78px; } .rkp-table col.k3 { width: 96px; }
-    .rkp-table th, .rkp-table td { padding: 9px 4px; }
-    .rkp-table td.rkp-kw, .rkp-table th:first-child { padding-left: 10px; }
-    .rkp-table th:nth-child(4), .rkp-table td:nth-child(4) { padding-right: 10px; }
-    .rk-pill { min-width: 0; padding: 3px 7px; font-size: 17px; }
-    .rk-pill small { font-size: 11px; }
-    .rk-pill.out { font-size: 12.5px; }
+    .rkp-h-long { display: none; } .rkp-h-short { display: inline; }
+    .rkp-table col.k1 { width: 76px; } .rkp-table col.k2 { width: auto; } .rkp-table col.k3 { width: 118px; }
+    .rkp-table tbody td { padding: 4px 3px; }
+    .rkp-table thead th { padding: 8px 3px; }
+    .rkp-table td.rkp-rk, .rkp-table th:first-child { padding-left: 8px; }
+    .rkp-table th:nth-child(3), .rkp-table td:nth-child(3) { padding-right: 8px; }
+    .rkp-table tbody td.rkp-gc { padding: 0 8px 0 3px; }
+    .rkp-sparklink { padding: 7px 2px; }
+    .rkp-rkbox { flex-direction: column; align-items: center; gap: 1px; }
+    .rkp-rkbox .rk-dl { min-width: 0; text-align: center; font-size: 11.5px; line-height: 1.2; }
+    .rkp-table td.rkp-rk { text-align: center; }
+    .rkp-table th:first-child { text-align: center; }
+    .rkp-kwlink { font-size: 13.5px; }
+    svg.rkp-sp { height: 26px; }
+    .rk-pill { min-width: 54px; padding: 1px 6px; font-size: 18px; }
+    .rk-pill small { font-size: 11.5px; }
+    .rk-pill.out { font-size: 12.5px; padding: 2px 5px; }
   }
 
   /* ---- 판매 속도 점검 / 마감 예상 / 유입경로 건당 금액 (색만으로 구분하지 않고 글자 라벨을 항상 함께 표시) ---- */
@@ -1543,8 +1569,8 @@ TEMPLATE = """
     <p class="rkp-note" id="rkPinNote" role="status" hidden></p>
     <div class="table-scroll">
       <table class="rkp-table">
-        <colgroup><col><col class="k1"><col class="k2"><col class="k3"><col class="k4 rkp-hide-m"></colgroup>
-        <thead><tr><th scope="col">키워드</th><th scope="col" class="c">현재</th><th scope="col" class="c">어제 대비</th><th scope="col" class="c">최근 24시간</th><th scope="col" class="r rkp-hide-m">24시간 범위</th></tr></thead>
+        <colgroup><col class="k1"><col class="k2"><col class="k3"><col class="k4 rkp-hide-m"></colgroup>
+        <thead><tr><th scope="col"><span class="rkp-h-long">현재 (어제 대비)</span><span class="rkp-h-short">현재</span></th><th scope="col">키워드</th><th scope="col" class="c">최근 24시간</th><th scope="col" class="r rkp-hide-m">24시간 범위</th></tr></thead>
         <tbody id="rkPinBody"></tbody>
       </table>
     </div>
@@ -2850,22 +2876,23 @@ TEMPLATE = """
       }
       // 최근 24시간 그래프: 위쪽일수록 높은 순위. 최소 4계단 폭으로 그려서 1위와 2위 같은 작은 변동이 크게 보이지 않게 함. 빨간 점 = 200위 밖, 끊긴 곳 = 측정 없음
       function rkSpark(it) {
-        const s = it.spark || [], n = s.length, W = 160, H = 36, pad = 4;
+        const s = it.spark || [], n = s.length, W = 240, H = 30, padX = 5, padY = 5;
         const nums = s.filter(x => x > 0), hasOut = s.some(x => x < 0);
         if (!nums.length && !hasOut) return '<span class="rkp-sub">기록 없음</span>';
         const lo = nums.length ? Math.min.apply(null, nums) : 1, hi = nums.length ? Math.max.apply(null, nums) : 1;
         const span = Math.max(hi - lo, 4), off = (span - (hi - lo)) / 2;
-        const X = k => n > 1 ? pad + k * (W - 2 * pad) / (n - 1) : W / 2;
-        const Y = v => pad + (v - lo + off) / span * (H - 2 * pad);
+        const X = k => n > 1 ? padX + k * (W - 2 * padX) / (n - 1) : W / 2;
+        const Y = v => padY + (v - lo + off) / span * (H - 2 * padY);
         let path = '', pen = false, dots = '', lastI = -1;
         for (let i = 0; i < n; i++) {
           const v = s[i];
           if (v > 0) { path += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; lastI = i; }
-          else { pen = false; if (v < 0) dots += '<circle class="sp-out" cx="' + X(i).toFixed(1) + '" cy="' + (H - pad) + '" r="2"/>'; }
+          else { pen = false; if (v < 0) dots += '<path class="sp-out" d="M' + X(i).toFixed(1) + ' ' + (H - padY) + 'l0.01 0"/>'; }
         }
-        const last = lastI >= 0 ? '<circle class="sp-last" cx="' + X(lastI).toFixed(1) + '" cy="' + Y(s[lastI]).toFixed(1) + '" r="2.4"/>' : '';
+        const tn = it.cur ? (it.cur.o ? 5 : rkTier(it.cur.r)) : 0;
+        const last = lastI >= 0 ? '<path class="sp-last' + (tn ? ' t' + tn : '') + '" d="M' + X(lastI).toFixed(1) + ' ' + Y(s[lastI]).toFixed(1) + 'l0.01 0"/>' : '';
         // 그래프를 누르면 키워드 순위 화면의 이 키워드 세부(시간별 그래프·날짜별 표)로 이동. 읽어 주는 글자는 링크가 맡고 그림은 숨김
-        const svg = '<svg class="rkp-sp" viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true" focusable="false"><path d="' + path + '"/>' + dots + last + '</svg>';
+        const svg = '<svg class="rkp-sp" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="' + path + '"/>' + dots + last + '</svg>';
         return '<a class="rkp-sparklink" href="/rank?open=' + encodeURIComponent(it.id) + '" aria-label="' + escapeHTML(it.keyword + ' 세부 보기, 최근 24시간 범위 ' + rkRangeText(it)) + '" title="눌러서 세부 보기">' + svg + '</a>';
       }
       function rkRenderPins() {
@@ -2885,11 +2912,11 @@ TEMPLATE = """
           const d = rkDeltaInfo(it.cur, it.d24);
           const curNote = it.cur_label ? '<span class="rkp-sub">' + escapeHTML(it.cur_label) + ' 값</span>' : '';
           html += '<tr>' +
+            '<td class="rkp-rk"><div class="rkp-rkbox">' + rkPill(it.cur) +
+              '<span class="rk-dl ' + d.cls + '" aria-label="' + escapeHTML(d.label) + '">' + escapeHTML(d.t) + '</span></div>' + curNote + '</td>' +
             '<td class="rkp-kw"><a class="rkp-kwlink" href="/rank?open=' + encodeURIComponent(it.id) + '">' + escapeHTML(it.keyword) + '</a>' +
               (it.name ? '<span class="rkp-pname" title="' + escapeHTML(it.name) + '">' + escapeHTML(it.name) + '</span>' : '') + '</td>' +
-            '<td class="c">' + rkPill(it.cur) + curNote + '</td>' +
-            '<td class="c"><span class="rk-dl ' + d.cls + '" aria-label="' + escapeHTML(d.label) + '">' + escapeHTML(d.t) + '</span></td>' +
-            '<td class="c">' + rkSpark(it) + '</td>' +
+            '<td class="c rkp-gc">' + rkSpark(it) + '</td>' +
             '<td class="r rkp-hide-m"><span class="rkp-range">' + escapeHTML(rkRangeText(it)) + '</span></td></tr>';
         });
         document.getElementById('rkPinBody').innerHTML = html;
