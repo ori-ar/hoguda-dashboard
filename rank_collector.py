@@ -18,8 +18,9 @@
   venv\\Scripts\\python rank_collector.py setup             처음 한 번: 주소 입력·저장 + 예약 작업 등록 + 첫 수집
   venv\\Scripts\\python rank_collector.py setup --visible   붙여넣기가 잘 안 될 때: 입력값이 보이는 방식으로 설정
   venv\\Scripts\\python rank_collector.py status            수집 상태와 쌓인 숫자 요약
-  venv\\Scripts\\python rank_collector.py auto              (예약 작업이 매시 20분에 실행) 한 번 수집
-  venv\\Scripts\\python rank_collector.py schedule          예약 작업만 다시 등록 (매시 20분)
+  venv\\Scripts\\python rank_collector.py auto              (예약 작업이 매시 정각에 실행) 한 번 수집. 정각 무렵이면 새 순위가 올라올 때까지 기다림
+  venv\\Scripts\\python rank_collector.py collect           지금 한 번만 받기 (기다리지 않음)
+  venv\\Scripts\\python rank_collector.py schedule          예약 작업만 다시 등록 (매시 정각)
   venv\\Scripts\\python rank_collector.py unschedule        예약 작업 해제 (주소와 데이터는 그대로)
   venv\\Scripts\\python rank_collector.py forget-link       저장된 주소 파일 지우기
 
@@ -30,6 +31,7 @@ import csv
 import getpass
 import io
 import json
+import math
 import os
 import re
 import sqlite3
@@ -44,18 +46,24 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from xml.sax.saxutils import escape as xml_escape
 
-VERSION = "1.0"
+VERSION = "1.1"
 KST = timezone(timedelta(hours=9))
 IS_WINDOWS = os.name == "nt"
 TASK_NAME = "HogudaRankCollector"
-TASK_DESC = "호구다 순위 수집기(읽기 전용): 매시 20분에 키워드별 일반순위를 받아 저장"
-RUN_MINUTE = 20              # 예약 작업이 도는 분
+TASK_DESC = "호구다 순위 수집기(읽기 전용): 매시 정각에 키워드별 일반순위를 받아 저장 (새 순위가 올라올 때까지 최대 20분 다시 확인)"
+RUN_MINUTE = 0               # 예약 작업이 도는 분 (정각)
+RUN_LABEL = "정각" if RUN_MINUTE == 0 else "%d분" % RUN_MINUTE
+PATIENT_UNTIL_MINUTE = 10    # 예약 실행이 이 분 안에 시작됐을 때만 새 순위를 기다림 (PC가 늦게 켜져 뒤늦게 돈 실행은 기다리지 않음)
+WAIT_PLAN = (60, 60, 60, 60, 60, 300, 300, 300)   # 새 순위가 안 보일 때 다시 확인하기까지 기다리는 초: 1분 간격 5번(정각+5분까지), 이어서 5분 간격 3번(정각+20분까지)
+PATIENT_MAX_SECS = 21 * 60    # 다음 확인까지 기다린 뒤의 총 경과 시간이 이를 넘으면 더 기다리지 않음 (연결이 느려도 예약 작업 제한 30분 안에 끝내려는 것)
+FRESH_RATIO = 0.9            # 이번 정시 칸에 값이 있는 키워드가 직전 정시 칸의 이만큼 이상이면 "올라왔다"고 봄
+PUBLISH_LOG_MAX = 48         # 새 순위가 정각 몇 분 뒤에 올라왔는지 최근 이만큼의 기록을 상태 파일에 남김
 ALLOWED_HOST = "store-insight.com"   # 이 서비스 주소가 아니면 받지 않음 (열쇠가 엉뚱한 곳으로 새지 않게)
 FETCH_TIMEOUT = 60
 FETCH_TRIES = 3
 FETCH_BACKOFF = 15           # 재시도 사이 대기(초): 15, 30
 MAX_BYTES = 30 * 1024 * 1024
-LOCK_STALE_SECS = 3600
+LOCK_STALE_SECS = 2400        # 예약 작업은 30분을 넘기면 강제 종료되므로, 이보다 오래된 잠금은 비정상 종료로 남은 것
 LOG_MAX_BYTES = 2_000_000
 FUTURE_TOLERANCE_HOURS = 3   # 표의 '12/18 13시'가 지금보다 이만큼 앞서 보이면 작년 날짜로 판단
 
@@ -632,16 +640,64 @@ def summary_note(parsed, st):
     return note
 
 
-def collect_once(url, db, kind="auto", now=None):
-    """받기 → 해석 → 저장. 실행 기록을 남기고 (note, 해석 결과, 저장 결과)를 돌려준다."""
+def freshness(parsed, now):
+    """표에 '이번 정시' 순위가 충분히 올라왔는지 본다. -> dict(fresh, expected, have, need)
+    충분하다 = 이번 정시 칸에 값이 있는 키워드 수가, 직전 정시 칸에 값이 있던 키워드 수의 90% 이상.
+    (직전 칸이 표에 없으면 전체 키워드 수 기준. 서비스가 칸만 먼저 만들고 값을 천천히 채우는 경우에 일부만 보고 멈추지 않으려는 것)"""
+    t0 = now.replace(minute=0, second=0, microsecond=0, tzinfo=None)
+    exp = t0.strftime("%Y-%m-%d %H:00")
+    prev = (t0 - timedelta(hours=1)).strftime("%Y-%m-%d %H:00")
+    have = sum(1 for r in parsed["rows"] if exp in r["cells"])
+    base = sum(1 for r in parsed["rows"] if prev in r["cells"]) if prev in parsed["hours"] else len(parsed["rows"])
+    need = max(1, int(math.ceil(base * FRESH_RATIO)))
+    return {"fresh": have >= need, "expected": exp, "have": have, "need": need}
+
+
+def collect_once(url, db, kind="auto", now=None, patient=False):
+    """받기 → 해석 → 저장. 실행 기록을 남기고 (note, 해석 결과, 저장 결과)를 돌려준다.
+    patient=True(정각 무렵에 시작된 예약 실행)이면 '이번 정시' 순위가 표에 올라올 때까지 WAIT_PLAN 간격으로 다시 확인한다.
+    표에는 최근 6~7일치가 통째로 들어 있어서, 기다려도 못 받은 시각은 다음 수집 때 저절로 채워진다. 기다리는 것은 화면에 빨리 보이게 하려는 것이다."""
     started = now_kst()
-    text = fetch_text(url)
-    parsed = parse_table(text, now)
+    hour0 = started.replace(minute=0, second=0, microsecond=0)
+    good, attempt = None, 0
+    while True:
+        err = None
+        try:
+            text = fetch_text(url)
+            parsed = parse_table(text, now)
+            good = (parsed, freshness(parsed, now or now_kst()))
+        except LinkError:
+            raise                                          # 주소가 거절된 것은 기다려도 소용없음
+        except CollectError as e:                          # 서비스가 표를 고치는 중이라 잠깐 못 받는 경우도 기다렸다 다시 시도
+            err = e
+        if not patient:
+            if err is not None:
+                raise err
+            break
+        if err is None and good[1]["fresh"]:
+            break
+        sec = WAIT_PLAN[attempt] if attempt < len(WAIT_PLAN) else None
+        if sec is None or (now_kst() - started).total_seconds() + sec > PATIENT_MAX_SECS:
+            if good is None:
+                raise err
+            break
+        attempt += 1
+        say("  이번 정시(%d시) 순위가 아직 올라오지 않았습니다.%s %d초 뒤 다시 확인합니다. (%d/%d)" % (
+            hour0.hour, (" [%s]" % err) if err is not None else "", sec, attempt, len(WAIT_PLAN)))
+        _sleep(sec)
+    parsed, fr = good
     st = store_table(db, parsed, now)
+    st["fresh"], st["attempts"] = fr, attempt + 1
+    st["mins"] = round((now_kst() - hour0).total_seconds() / 60.0, 1)       # 정각 몇 분 뒤에 확인했는지
     meta_set(db, "last_ok_at", now_kst().isoformat(timespec="seconds"))
     if st["newest_ts"]:
         meta_set(db, "newest_ts", st["newest_ts"])
     note = summary_note(parsed, st)
+    if patient:
+        if fr["fresh"]:
+            note += " · %d시 순위 확인(%d번째, 정각+%s분)" % (hour0.hour, attempt + 1, ("%g" % st["mins"]))
+        else:
+            note += " · %d시 순위가 정각+%g분이 지나도 안 올라옴(%d/%d개)" % (hour0.hour, st["mins"], fr["have"], fr["need"])
     db.execute("INSERT INTO runs (kind, started_at, finished_at, ok, newest_ts, inserted, changed, note) VALUES (?,?,?,?,?,?,?,?)",
                (kind, started.isoformat(timespec="seconds"), now_kst().isoformat(timespec="seconds"), 1,
                 st["newest_ts"], st["inserted"], st["changed"], note[:500]))
@@ -659,7 +715,8 @@ def run_job(kind):
     try:
         url = load_link()
         db = db_connect()
-        note, parsed, st = collect_once(url, db, kind)
+        patient = kind == "auto" and now_kst().minute < PATIENT_UNTIL_MINUTE
+        note, parsed, st = collect_once(url, db, kind, patient=patient)
         gaps = gap_hours(parsed["hours"])
         extra = []
         if parsed["bad_rows"]:
@@ -673,7 +730,13 @@ def run_job(kind):
         upd["last_success"] = {"at": now_kst().isoformat(timespec="seconds"), "keywords": len(parsed["rows"]),
                                "hours": len(parsed["hours"]), "oldest_ts": parsed["hours"][0], "newest_measured_ts": st["newest_ts"],
                                "inserted": st["inserted"], "changed": st["changed"], "gap_hours": gaps,
-                               "bad_rows": parsed["bad_rows"], "unknown_values": len(parsed["unknown"])}
+                               "bad_rows": parsed["bad_rows"], "unknown_values": len(parsed["unknown"]),
+                               "fresh": bool(st["fresh"]["fresh"]), "attempts": st["attempts"]}
+        if patient:                                        # 새 순위가 정각 몇 분 뒤에 올라오는지 기록 (나중에 확인 간격을 줄이거나 늘릴 근거)
+            fr = st["fresh"]
+            entry = {"hour": fr["expected"], "fresh": bool(fr["fresh"]), "tries": st["attempts"], "min": st["mins"],
+                     "have": fr["have"], "need": fr["need"]}
+            upd["publish_log"] = (read_status().get("publish_log") or [])[-(PUBLISH_LOG_MAX - 1):] + [entry]
         say("[완료] " + note)
     except KeyboardInterrupt:
         ok, note, rc = False, "사용자가 중단했습니다.", 130
@@ -724,7 +787,7 @@ def pick_python():
 
 
 def next_at(now, minute=RUN_MINUTE):
-    """지금 이후 첫 'HH:20' 시각."""
+    """지금 이후 첫 'HH:00'(RUN_MINUTE) 시각."""
     t = now.replace(minute=minute, second=0, microsecond=0)
     return t if t > now else t + timedelta(hours=1)
 
@@ -810,7 +873,7 @@ def _powershell(script, timeout=90):
 
 
 def register_task():
-    """매시 20분 실행으로 등록. 먼저 작업 스케줄러 명령 방식, 안 되면 XML 방식으로 한 번 더."""
+    """매시 정각 실행으로 등록. 먼저 작업 스케줄러 명령 방식, 안 되면 XML 방식으로 한 번 더."""
     if not IS_WINDOWS:
         raise CollectError("예약 작업 등록은 윈도우에서만 가능합니다.")
     exe, script = pick_python(), os.path.abspath(__file__)
@@ -922,7 +985,7 @@ def cmd_setup(no_task=False, visible=False):
         try:
             register_task()
             ti = task_info()
-            say("[예약] 매시 %d분에 자동 수집하도록 등록했습니다.%s" % (RUN_MINUTE, (" 다음 실행: " + ti[0]) if ti else ""))
+            say("[예약] 매시 %s에 자동 수집하도록 등록했습니다.%s" % (RUN_LABEL, (" 다음 실행: " + ti[0]) if ti else ""))
         except CollectError as e:
             say("[예약 실패] " + str(e))
             say("  나중에 'schedule' 명령으로 다시 등록할 수 있습니다.")
@@ -950,6 +1013,15 @@ def cmd_status():
             ls.get("at"), ls.get("keywords"), ls.get("hours"), ls.get("newest_measured_ts")))
         if ls.get("gap_hours"):
             say("  (표에서 비어 있던 시각: %s칸)" % ls.get("gap_hours"))
+    plog = [e for e in (st.get("publish_log") or []) if isinstance(e, dict)]
+    if plog:
+        ok_m = sorted(e["min"] for e in plog if e.get("fresh") and isinstance(e.get("min"), (int, float)))
+        miss = sum(1 for e in plog if not e.get("fresh"))
+        if ok_m:
+            say("새 순위가 올라온 시각(최근 %d번): 정각+%g분(가장 빠름) ~ +%g분(가장 늦음), 가운데 값 +%g분%s" % (
+                len(plog), ok_m[0], ok_m[-1], ok_m[len(ok_m) // 2], (" · 20분 안에 못 받은 적 %d번" % miss) if miss else ""))
+        else:
+            say("새 순위가 올라온 시각(최근 %d번): 모두 정각+20분 안에는 못 받음" % len(plog))
     le = st.get("last_error")
     if le:
         say("마지막 오류: %s [%s] %s" % (le.get("at"), le.get("kind"), le.get("message")))
@@ -1003,8 +1075,10 @@ def main(argv):
     try:
         if cmd == "setup":
             return cmd_setup(no_task="--no-task" in rest, visible="--visible" in rest)
-        if cmd in ("auto", "collect"):
+        if cmd == "auto":
             return run_job("auto")
+        if cmd == "collect":
+            return run_job("manual")
         if cmd == "status":
             return cmd_status()
         if cmd == "schedule":

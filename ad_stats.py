@@ -12,7 +12,9 @@ ROAS 계산 (네이버 광고관리 화면의 ROAS 와 다릅니다)
     - 광고 유입 결제금액: 주문의 유입경로(inflow_path)가 '광고>…'(쇼핑검색광고·검색광고)인 주문,
       그리고 '네이버플러스스토어검색>광고' 주문의 결제금액. 결제일시 기준이고 대시보드의 '총매출'과 같은 금액입니다.
       (디스플레이 광고 '네이버광고(DA)'는 광고비를 수집하지 않으므로 제외)
-    - 네이버 쪽 광고 숫자는 1~2시간 늦게 공개되므로, 오늘은 같은 시각(N시)까지의 결제금액만 맞춰서 계산합니다.
+    - 네이버 쪽 광고 숫자는 1~2시간 늦게 공개됩니다. 하지만 주문은 실시간이므로 오늘은 두 구간으로 나눠 셉니다.
+        · '광고 유입 결제 매출' 카드 = 오늘 0시 ~ 지금 (기다리지 않고 바로 보여 줌)
+        · ROAS = 오늘 0시 ~ 네이버 집계 시각의 결제금액 ÷ 같은 구간의 광고비 (광고비와 구간을 맞춤)
 
 데이터 출처 (모두 '읽기만' 합니다)
     - 광고 숫자: 수집기(ad_collector.py)가 쌓은 ad_data.db  (C:\\ProgramData\\HogudaAd)
@@ -251,6 +253,36 @@ def _sum_orders(d, key, hours=None):
     return sum(v[key] for h, v in d.items() if hours is None or h < hours)
 
 
+ZERO_ORDERS = {"store": 0, "count": 0, "ad": 0, "ad_cnt": 0, "ad_net": 0}
+
+
+def _iso_until(dt):
+    """dt(한국시간)까지의 결제를 고르는 끝 문자열. 결제일시 문자열과 같은 형식이고 그 초의 끝까지 포함."""
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.999+09:00")
+
+
+def today_windows(orders, now, snap, thr, include_plus):
+    """오늘 결제를 두 구간으로 센다. (네이버 광고 숫자는 늦게 공개되지만 주문은 실시간이기 때문)
+      live: 오늘 0시 ~ 지금.       '광고 유입 결제 매출' 카드처럼 바로 보여 줄 값
+      cmp : 오늘 0시 ~ 네이버 집계 시각. 광고비와 같은 구간이라 ROAS 계산에 쓸 값
+      y_live: 어제 0시 ~ 어제 같은 시각.  '어제 같은 시각 대비' 비교용
+    cmp_label: 집계 시각 'HH:MM' (집계 시각을 알 수 없으면 None → 정시(N시)까지로 계산)"""
+    today = now.date()
+    start = hour_iso(today, 0)
+    cmp_end, cmp_label = hour_iso(today, thr), None
+    comp_dt = _parse_tm(snap["comp_tm"]) if snap else None
+    if comp_dt is not None and comp_dt.date() == today and comp_dt <= now.replace(tzinfo=None):
+        iso = comp_dt.strftime("%Y-%m-%dT%H:%M:00.000+09:00")
+        if iso > cmp_end:
+            cmp_end = iso
+        cmp_label = comp_dt.strftime("%H:%M")
+    live = orders_group(orders, start, _iso_until(now), ALL_EXPR, include_plus).get("all") or ZERO_ORDERS
+    cmpw = orders_group(orders, start, cmp_end, ALL_EXPR, include_plus).get("all") or ZERO_ORDERS
+    y_live = orders_group(orders, day_start_iso(today - timedelta(days=1)), _iso_until(now - timedelta(days=1)),
+                          ALL_EXPR, include_plus).get("all") or ZERO_ORDERS
+    return {"live": live, "cmp": cmpw, "y_live": y_live, "cmp_label": cmp_label, "live_label": now.strftime("%H:%M")}
+
+
 # ---------------------------------------------------------------- 수집 상태 판단
 def collector_info(now, ad, status, error=None):
     """광고 수집이 잘 돌고 있는지 사람이 읽을 문장으로. level: ok / warn / bad"""
@@ -373,22 +405,22 @@ def build_today(now, include_plus, ad, orders):
         cost = snap["cost"] if snap else sum(t["cost"])
     else:
         imp = clk = cost = None
-    ad_rev = sum(t["ad_rev"]) if thr > 0 else None
-    ad_net = sum(t["ad_net"]) if thr > 0 else None
-    ad_cnt = sum(t["ad_cnt"]) if thr > 0 else None
-    store_rev = sum(t["store_rev"]) if thr > 0 else None
+    # 결제 매출은 실시간(지금까지), ROAS 는 광고비와 같은 구간(네이버 집계 시각까지)
+    W = today_windows(orders, now, snap, thr, include_plus)
+    live = W["live"]
+    ad_rev, ad_net, ad_cnt, store_rev = live["ad"], live["ad_net"], live["ad_cnt"], live["store"]
+    p_rev = W["y_live"]["ad"]
 
     if y_has and thr > 0:
         p_imp, p_clk, p_cost = sum(y["imp"][:thr]), sum(y["clk"][:thr]), sum(y["cost"][:thr])
-        p_rev = sum(y["ad_rev"][:thr])
-        p_roas = roas_of(p_rev, p_cost)
+        p_roas = roas_of(sum(y["ad_rev"][:thr]), p_cost)
     else:
-        p_imp = p_clk = p_cost = p_rev = p_roas = None
-    roas = roas_of(ad_rev, cost) if thr > 0 else None
-    roas_net = roas_of(ad_net, cost) if thr > 0 else None
+        p_imp = p_clk = p_cost = p_roas = None
+    roas = roas_of(W["cmp"]["ad"], cost) if thr > 0 else None
+    roas_net = roas_of(W["cmp"]["ad_net"], cost) if thr > 0 else None
 
     cards = _cards(imp, clk, cost, ad_rev, ad_cnt, store_rev, roas, roas_net,
-                   p_imp, p_cost, p_rev, p_roas)
+                   p_imp, p_cost, p_rev, p_roas, rev_asof=W["live_label"], roas_asof=W["cmp_label"] if thr > 0 else None)
     hourly_sum_gap = None
     if thr > 0 and snap and sum(t["imp"]) != snap["imp"]:
         hourly_sum_gap = snap["imp"] - sum(t["imp"])
@@ -400,12 +432,13 @@ def build_today(now, include_plus, ad, orders):
         "window_label": ("오늘 0~%d시" % thr) if thr > 0 else "오늘",
         "compare_label": ("어제 같은 시각(0~%d시)" % thr) if thr > 0 else "어제",
         "cards": cards, "today": t, "yesterday": y, "yesterday_has_ad": y_has,
-        "paths": orders_paths(orders, hour_iso(today, 0), hour_iso(today, thr), include_plus),
+        "paths": orders_paths(orders, hour_iso(today, 0), _iso_until(now), include_plus),
         "hourly_sum_gap": hourly_sum_gap,
+        "live_label": W["live_label"], "roas_label": W["cmp_label"],
     }
 
 
-def _cards(imp, clk, cost, ad_rev, ad_cnt, store_rev, roas, roas_net, p_imp, p_cost, p_rev, p_roas):
+def _cards(imp, clk, cost, ad_rev, ad_cnt, store_rev, roas, roas_net, p_imp, p_cost, p_rev, p_roas, rev_asof=None, roas_asof=None):
     def pct(a, b):
         return "%.1f%%" % (a * 100.0 / b) if a is not None and b else None
 
@@ -417,8 +450,8 @@ def _cards(imp, clk, cost, ad_rev, ad_cnt, store_rev, roas, roas_net, p_imp, p_c
     rev_sub = None
     if ad_rev is not None:
         share = pct(ad_rev, store_rev)
-        rev_sub = "결제 %s건" % fmt_int(ad_cnt or 0) + (" · 전체 매출의 %s" % share if share else "")
-    roas_sub = ("취소·반품 제외 %s%%" % fmt_int(roas_net)) if roas_net is not None else None
+        rev_sub = "결제 %s건" % fmt_int(ad_cnt or 0) + (" · 전체 매출의 %s" % share if share else "") + (" · %s 현재" % rev_asof if rev_asof else "")
+    roas_sub = ("취소·반품 제외 %s%%" % fmt_int(roas_net) + (" · %s 집계 기준" % roas_asof if roas_asof else "")) if roas_net is not None else None
     return [
         {"key": "imp", "label": "광고 노출수", "value": imp, "unit": "count", "delta": make_delta(imp, p_imp), "sub": imp_sub},
         {"key": "cost", "label": "광고비 소진액", "value": cost, "unit": "won", "delta": make_delta(cost, p_cost), "sub": cost_sub},
@@ -484,9 +517,12 @@ def build_days(now, n, include_plus, ad, orders):
     today_row = _blank_row(ts, partial=True)
     today_row["through_hour"] = thr
     if thr > 0:
-        o_t = orders_group(orders, hour_iso(today, 0), hour_iso(today, thr), ALL_EXPR, include_plus).get("all")
+        W = today_windows(orders, now, snap, thr, include_plus)
         vals = (snap["imp"], snap["clk"], snap["cost"]) if snap else None
-        _fill_row(today_row, vals, o_t)
+        _fill_row(today_row, vals, W["live"])                 # 결제 매출은 '오늘' 화면 카드와 같이 지금까지
+        if today_row["cost"] is not None:                     # ROAS 는 광고비와 같은 구간(네이버 집계 시각까지)
+            today_row["roas"] = roas_of(W["cmp"]["ad"], today_row["cost"])
+            today_row["roas_net"] = roas_of(W["cmp"]["ad_net"], today_row["cost"])
 
     cur, prev = totals_of(cur_rows), totals_of(prev_rows)
     comparable = cur["days"] > 0 and cur["days"] == prev["days"]
@@ -630,7 +666,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
   }
   * { box-sizing: border-box; }
   body { font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; background: var(--bg-page); margin: 0; padding: 24px; color: var(--text-primary); }
-  h1 { font-size: 20px; margin: 0 0 14px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
   h2 { font-size: 15px; margin: 0 0 10px; }
   .num { font-variant-numeric: tabular-nums; }
   a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--c-blue); outline-offset: 2px; }
@@ -641,8 +677,9 @@ PAGE_HTML = r"""<!DOCTYPE html>
   .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
   .seg { display: inline-flex; gap: 6px; flex-wrap: wrap; }
   .seg a, .opt-toggle {
-    text-decoration: none; padding: 7px 14px; border-radius: 8px; font-size: 13px; color: var(--text-secondary);
+    font: inherit; text-decoration: none; padding: 7px 14px; border-radius: 8px; font-size: 13px; color: var(--text-secondary);
     background: var(--bg-card); box-shadow: var(--card-shadow); border: 1px solid transparent;
+    min-height: 34px; display: inline-flex; align-items: center; justify-content: center; line-height: 1.25;
     transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1), color 160ms cubic-bezier(0.23, 1, 0.32, 1), transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   .seg a.active { background: #3b4ecb; color: #fff; font-weight: 700; }
@@ -651,6 +688,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
   .opt-toggle[aria-pressed="true"] .box { background: #3b4ecb; border-color: #3b4ecb; }
   .seg a:active, .opt-toggle:active { transform: scale(0.97); }
   @media (hover: hover) and (pointer: fine) { .seg a:not(.active):hover, .opt-toggle:hover { background: var(--row-hover); } }
+  @media (pointer: coarse) { .seg a, .opt-toggle { min-height: 40px; } }
 
   .status-line { font-size: 12px; color: var(--text-muted); margin-bottom: 14px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; }
@@ -782,7 +820,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
     <ul>
       <li><b>ROAS</b> = 광고 유입 결제금액 ÷ 광고비 × 100. 결제완료 주문(결제일시 기준, 대시보드의 '총매출'과 같은 금액)만 쓰며, 네이버 광고관리 화면의 ROAS(전환매출 기준)와 다를 수 있습니다.</li>
       <li><b>광고 유입</b>: 주문의 유입경로가 '광고&gt;…'(쇼핑검색광고·검색광고)이거나 '네이버플러스스토어검색&gt;광고'인 주문. 아래 표에서 어떤 경로가 반영됐는지 확인할 수 있습니다. 디스플레이 광고(DA)는 광고비를 모으지 않아 제외했습니다.</li>
-      <li><b>시각 맞춤</b>: 네이버는 광고 숫자를 1~2시간 늦게 공개합니다. 그래서 '오늘'은 공개된 시각(N시)까지의 광고 숫자와, 같은 시각까지의 결제금액을 맞춰서 비교합니다.</li>
+      <li><b>시각 맞춤</b>: 네이버는 광고 숫자를 1~2시간 늦게 공개하지만 주문은 실시간입니다. 그래서 '오늘'의 광고 유입 결제 매출 카드는 지금까지의 결제를 바로 보여 주고, ROAS는 광고 숫자가 공개된 시각까지의 결제금액을 같은 구간의 광고비와 맞춰서 계산합니다. (카드 아래 작은 글씨에 기준 시각이 적혀 있습니다.)</li>
       <li><b>취소·반품 제외</b> 값은 현재 취소·반품 처리된 주문을 뺀 참고용입니다. 취소는 나중에 생기므로 최근 날짜일수록 시간이 지나며 조금 내려갈 수 있습니다.</li>
       <li>광고 숫자는 광고 수집기가 매시 45분에 모아 둔 값이고, 이 화면은 읽기만 합니다. 광고 등록·수정은 하지 않습니다.</li>
     </ul>
@@ -964,7 +1002,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       var base = '막대 = 그 시간에 쌓인 값, 실선 = 오늘 누적' + (yes ? ', 점선 = 어제 누적' : '');
       note('n1', base + '. 오늘은 ' + thr + '시까지만 표시됩니다.');
       note('n2', base + '. 광고비는 네이버 광고관리의 총비용과 같은 값입니다.');
-      note('n3', '누적 ROAS = 0시부터 그 시각까지의 광고 유입 결제 매출 ÷ 광고비. 이른 시간에는 광고비가 적어 크게 흔들릴 수 있습니다.' + (yes ? '' : ' (어제 시간대별 광고 숫자가 없어 비교선은 생략)'));
+      note('n3', '누적 ROAS = 0시부터 그 시각까지의 광고 유입 결제 매출 ÷ 광고비. 이른 시간에는 광고비가 적어 크게 흔들릴 수 있습니다. 이 그래프는 광고 숫자가 공개된 ' + thr + '시까지만 그리고, 위쪽 카드의 결제 매출은 지금까지의 결제입니다.' + (yes ? '' : ' (어제 시간대별 광고 숫자가 없어 비교선은 생략)'));
       label('c1', 't1', 'n1'); label('c2', 't2', 'n2'); label('c3', 't3', 'n3');
       $('tableSection').hidden = true;
     }

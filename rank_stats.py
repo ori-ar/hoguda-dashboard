@@ -31,7 +31,7 @@ RANK_DB_FILE = "rank_data.db"
 RANK_STATUS_FILE = "status.json"
 AD_DB_FILE = "ad_data.db"
 
-STALE_AFTER_MIN = 150          # 수집기가 이만큼(분) 넘게 성공하지 못하면 '멈춤' 안내 (매시 20분 수집)
+STALE_AFTER_MIN = 150          # 수집기가 이만큼(분) 넘게 성공하지 못하면 '멈춤' 안내 (매시 정각 수집)
 LAG_WARN_HOURS = 3             # 서비스 표의 가장 최근 측정이 현재보다 이만큼(시간) 이상 늦으면 안내
 CUR_MAX_AGE_HOURS = 6          # 키워드의 '현재 순위'로 인정하는 최대 오래됨(가장 최근 측정 시각 기준)
 CACHE_TTL_SECONDS = 20
@@ -128,7 +128,7 @@ def collector_info(now, db, status, newest_ts, error=None):
     err = status.get("last_error") if isinstance(status.get("last_error"), dict) else None
     err_msg = str(err.get("message"))[:200] if err and err.get("message") else ""
     if newest_ts is None:
-        info.update(state="empty", level="warn", message="순위 수집은 설정됐지만 아직 순위가 쌓이지 않았습니다. 다음 정시 20분 수집을 기다려 주세요.")
+        info.update(state="empty", level="warn", message="순위 수집은 설정됐지만 아직 순위가 쌓이지 않았습니다. 다음 정각 수집을 기다려 주세요.")
         return info
     if last_at is not None:
         age_min = (now - last_at.astimezone(KST)).total_seconds() / 60.0
@@ -548,6 +548,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
   .seg a, .seg button, .opt-toggle {
     font: inherit; text-decoration: none; padding: 7px 14px; border-radius: 8px; font-size: 13px; color: var(--text-secondary); cursor: pointer;
     background: var(--bg-card); box-shadow: var(--card-shadow); border: 1px solid transparent; min-height: 34px;
+    display: inline-flex; align-items: center; justify-content: center; line-height: 1.25;
     transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1), color 160ms cubic-bezier(0.23, 1, 0.32, 1), transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   .seg a.active, .seg button[aria-pressed="true"], .seg a[aria-current="page"] { background: #3b4ecb; color: #fff; font-weight: 700; }
@@ -604,7 +605,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
 
   .table-wrap { background: var(--bg-card); border-radius: 12px; box-shadow: var(--card-shadow); overflow: hidden; }
   table.rk-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  .rk-table col.c-rk { width: 58px; } .rk-table col.c-dl { width: 66px; } .rk-table col.c-sp { width: 74px; }
+  .rk-table col.c-kw { width: 320px; } .rk-table col.c-rk { width: 58px; } .rk-table col.c-dl { width: 66px; }   /* 추이 칸(c-sp)은 폭을 안 줘서 남는 폭을 모두 가짐 */
   .rk-table th, .rk-table td { padding: 6px 8px; border-bottom: 1px solid var(--border-light); font-size: 13px; vertical-align: middle; }
   .rk-table thead th { background: var(--table-header-bg); color: var(--text-secondary); font-weight: 600; text-align: right; font-size: 12px; padding: 8px; }
   .rk-table thead th:first-child { text-align: left; }
@@ -632,10 +633,12 @@ PAGE_HTML = r"""<!DOCTYPE html>
   .rk.t0 { color: var(--text-faint); font-weight: 500; font-size: 12px; }
   .dl { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.3; }
   .dl.up { color: var(--up-text); } .dl.down { color: var(--down-text); } .dl.flat { color: var(--text-faint); font-weight: 500; }
-  svg.sp { display: block; margin-left: auto; overflow: visible; }
-  .sp path { fill: none; stroke: var(--c-blue); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
-  .sp .sp-last { fill: var(--c-blue); }
-  .sp .sp-out { fill: var(--c-red); }
+  svg.sp { display: block; width: 100%; max-width: 720px; height: 28px; overflow: visible; }
+  .rk-table td.sp-cell { text-align: left; padding-left: 18px; }
+  .rk-table thead th.th-sp { text-align: left; padding-left: 18px; }
+  .sp path { fill: none; stroke: var(--c-blue); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  .sp .sp-last { stroke: var(--c-blue); stroke-width: 5px; }      /* 점: 길이 0에 가까운 선 + 둥근 끝 → 그림이 가로로 늘어나도 동그란 점 */
+  .sp .sp-out { stroke: var(--c-red); stroke-width: 3.6px; }
   .muted { color: var(--text-faint); }
 
   /* 오늘 화면에 보여 줄 키워드 지정 (★ 켜짐 / ☆ 꺼짐: 색만으로 구분하지 않고 모양도 다름) */
@@ -704,10 +707,11 @@ PAGE_HTML = r"""<!DOCTYPE html>
     .rk-table tbody th[scope="row"] { padding-left: 8px; }
     .rk-table thead th { padding: 8px 4px; }
     .rk { min-width: 40px; padding: 3px 4px; font-size: 13.5px; }
-    .rk-table col.c-rk { width: 50px; } .rk-table col.c-dl { width: 56px; } .rk-table col.c-sp { width: 62px; } .rk-table col.c-pin { width: 44px; }
+    .rk-table col.c-kw { width: auto; } .rk-table col.c-rk { width: 50px; } .rk-table col.c-dl { width: 56px; } .rk-table col.c-sp { width: 66px; } .rk-table col.c-pin { width: 44px; }
+    .rk-table td.sp-cell, .rk-table thead th.th-sp { padding-left: 6px; }
     .kw { font-size: 13px; }
     .dl { font-size: 11.5px; }
-    svg.sp { width: 56px; }
+    svg.sp { width: 100%; height: 22px; }
     .controls .grow { flex-basis: 100%; }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -772,8 +776,8 @@ PAGE_HTML = r"""<!DOCTYPE html>
     <h2 id="listTitle">키워드별 순위</h2>
     <div class="table-wrap">
       <table class="rk-table" id="rkTable">
-        <colgroup><col><col class="c-rk"><col class="c-dl"><col class="c-sp"><col class="c-pin" id="colPin" hidden></colgroup>
-        <thead><tr><th scope="col">키워드</th><th scope="col">현재</th><th scope="col">어제 대비</th><th scope="col">추이</th><th scope="col" class="th-pin" id="thPin" title="오늘 화면에 보여 줄 키워드 지정" hidden>표시</th></tr></thead>
+        <colgroup><col class="c-kw"><col class="c-rk"><col class="c-dl"><col class="c-sp"><col class="c-pin" id="colPin" hidden></colgroup>
+        <thead><tr><th scope="col">키워드</th><th scope="col">현재</th><th scope="col">어제 대비</th><th scope="col" class="th-sp">추이</th><th scope="col" class="th-pin" id="thPin" title="오늘 화면에 보여 줄 키워드 지정" hidden>표시</th></tr></thead>
         <tbody id="rkBody"></tbody>
       </table>
     </div>
@@ -786,7 +790,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       <li><b>200위 밖</b>은 200위 안에서 찾지 못했다는 뜻이고, <b>측정 없음</b>은 그 시각에 서비스가 값을 주지 않았다는 뜻입니다(0위나 권외와 다릅니다).</li>
       <li><b>어제 대비</b>는 가장 최근 측정 시각과 24시간 전 같은 시각을 비교합니다. 순위 숫자가 작아지면 상승(▲), 커지면 하락(▼)입니다. 그 시각이 비어 있으면 앞뒤 1시간 안의 값을 씁니다.</li>
       <li><b>주의 키워드</b>는 어제 같은 시각보다 5계단 이상 떨어졌거나, 10위 안에 있다가 밖으로 나간 키워드입니다.</li>
-      <li>순위 서비스는 표에 최근 6~7일치만 담아 줍니다. 그래서 수집기가 매시 20분에 받아 쌓아 두며, 기록은 수집을 시작한 때부터 이어집니다.</li>
+      <li>순위 서비스는 표에 최근 6~7일치만 담아 줍니다. 그래서 수집기가 매시 정각에 받아 쌓아 두며(새 순위가 안 올라왔으면 1분 간격으로 5번, 이어서 5분 간격으로 20분까지 다시 확인), 기록은 수집을 시작한 때부터 이어집니다.</li>
       <li>펼친 행의 <b>주문·결제금액</b>은 대시보드 주문 데이터(취소·반품 제외), <b>광고 노출·클릭·광고비</b>는 이 상품에 연결된 쇼핑검색광고 소재의 일별 합계입니다. 둘 다 키워드가 아니라 <b>상품 전체</b>의 숫자라서 같은 상품의 다른 키워드 효과가 섞여 있고, 순위와 겹쳐 보는 참고용입니다.</li>
       <li>이 화면은 순위 서비스나 광고 설정을 바꾸지 않습니다. 표의 <b>★/☆</b>는 <b>오늘 화면에 보여 줄 키워드</b>(최대 10개)를 고르는 단추이고, 이 목록만 대시보드 서버에 저장합니다. 오늘 화면에는 고른 키워드의 현재 순위·어제 대비·최근 24시간 그래프만 나옵니다.</li>
     </ul>
@@ -902,23 +906,23 @@ PAGE_HTML = r"""<!DOCTYPE html>
 
     // ---- 작은 추이 그래프 (표 안)
     function spark(row) {
-      var s = row.spark || [], n = s.length, W = 64, H = 22, pad = 3, i, v;
+      var s = row.spark || [], n = s.length, W = 240, H = 28, padX = 3, padY = 4, i, v;
       var nums = s.filter(function (x) { return x > 0; });
       var outs = s.some(function (x) { return x < 0; });
       if (!nums.length && !outs) return '<span class="muted">-</span>';
       var lo = nums.length ? Math.min.apply(null, nums) : 1, hi = nums.length ? Math.max.apply(null, nums) : 1;
       var span = Math.max(hi - lo, 4), off = (span - (hi - lo)) / 2;      // 최소 4계단 폭으로 그려서, 1위↔2위 같은 작은 변동이 크게 보이지 않게 하고 가운데에 놓음
-      function X(k) { return n > 1 ? pad + k * (W - 2 * pad) / (n - 1) : W / 2; }
-      function Y(val) { return pad + (val - lo + off) / span * (H - 2 * pad); }
+      function X(k) { return n > 1 ? padX + k * (W - 2 * padX) / (n - 1) : W / 2; }
+      function Y(val) { return padY + (val - lo + off) / span * (H - 2 * padY); }
       var path = '', pen = false, circles = '', lastI = -1;
       for (i = 0; i < n; i++) {
         v = s[i];
         if (v > 0) { path += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; lastI = i; }
-        else { pen = false; if (v < 0) circles += '<circle class="sp-out" cx="' + X(i).toFixed(1) + '" cy="' + (H - pad) + '" r="1.8"/>'; }
+        else { pen = false; if (v < 0) circles += '<path class="sp-out" d="M' + X(i).toFixed(1) + ' ' + (H - padY) + 'l0.01 0"/>'; }
       }
-      var lastDot = lastI >= 0 ? '<circle class="sp-last" cx="' + X(lastI).toFixed(1) + '" cy="' + Y(s[lastI]).toFixed(1) + '" r="2"/>' : '';
+      var lastDot = lastI >= 0 ? '<path class="sp-last" d="M' + X(lastI).toFixed(1) + ' ' + Y(s[lastI]).toFixed(1) + 'l0.01 0"/>' : '';
       var label = '기간 내 ' + (row.best != null ? ('최고 ' + row.best + '위, 최저 ' + row.worst + '위') : '순위 없음') + (row.out_n ? ', 200위 밖 ' + row.out_n + '시간' : '');
-      return '<svg class="sp" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="' + esc(label) + '"><path d="' + path + '"/>' + circles + lastDot + '</svg>';
+      return '<svg class="sp" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + esc(label) + '"><path d="' + path + '"/>' + circles + lastDot + '</svg>';
     }
 
     // ---- 목록 걸러내기·정렬
@@ -1101,7 +1105,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
         + '<span class="pn" title="' + esc(r.name) + '">' + esc(r.name) + '</span></button></th>'
         + '<td>' + rankPill(r.cur) + '</td>'
         + '<td class="dl ' + d.cls + '" aria-label="' + esc(d.label) + '">' + esc(d.t) + '</td>'
-        + '<td>' + spark(r) + '</td>' + (PINS ? '<td class="pin-cell">' + pinBtn(r) + '</td>' : '') + '</tr>';
+        + '<td class="sp-cell">' + spark(r) + '</td>' + (PINS ? '<td class="pin-cell">' + pinBtn(r) + '</td>' : '') + '</tr>';
       h += '<tr class="detail" id="d' + r.id + '"' + (isOpen ? '' : ' hidden') + '><td colspan="' + (PINS ? 5 : 4) + '"><div class="d-body" data-for="' + r.id + '"></div></td></tr>';
       return h;
     }
