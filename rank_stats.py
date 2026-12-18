@@ -10,17 +10,21 @@
 안전 원칙
   * 순위 서비스의 연동 주소(열쇠)는 이 파일이 읽지도 쓰지도 않습니다. 쌓인 숫자(rank_data.db)만 읽습니다.
   * 순위 데이터가 없거나 오류가 나도 대시보드의 다른 화면은 평소처럼 동작합니다 (dashboard.py 에서 예외를 삼킵니다).
+  * 이 화면이 쓰는 것은 '오늘 화면에 보여 줄 키워드 지정 목록'(dashboard_pins.json, rank_pins.py) 하나뿐입니다.
 """
 
+import hmac
 import json
 import os
+import secrets
 import sqlite3
 import threading
 import time
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from flask import Response, jsonify, request
+from flask import Response, jsonify, request, session
 
 KST = timezone(timedelta(hours=9))
 RANK_DB_FILE = "rank_data.db"
@@ -371,10 +375,29 @@ def build_detail(db, tid, days, get_connection, now=None):
 
 
 def register_rank_stats(app, login_required, get_connection):
+    try:
+        import rank_pins            # 오늘 화면에 보여 줄 키워드 지정 (없으면 지정 기능만 빠지고 화면은 그대로)
+    except ImportError:
+        rank_pins = None
+
+    def _csrf_token():
+        try:
+            tok = session.get("rank_csrf")
+            if not tok:
+                tok = secrets.token_hex(16)
+                session["rank_csrf"] = tok
+            return tok
+        except RuntimeError:      # 세션을 쓸 수 없는 환경이어도 순위 화면은 열리게 함 (이 경우 지정 저장만 안 됨)
+            return ""
+
+    def _json(body, status=200):
+        return jsonify(body), status, {"Cache-Control": "no-store"}
+
     @app.route("/rank")
     @login_required
     def rank_page():
-        return Response(PAGE_HTML, mimetype="text/html", headers={"Cache-Control": "no-store"})
+        html = PAGE_HTML.replace("__RANK_CSRF__", _csrf_token() if rank_pins is not None else "")
+        return Response(html, mimetype="text/html", headers={"Cache-Control": "no-store"})
 
     @app.route("/api/rank")
     @login_required
@@ -389,7 +412,17 @@ def register_rank_stats(app, login_required, get_connection):
             payload = cached_list(days)
         except Exception as e:  # 순위 화면 문제가 대시보드 전체로 번지지 않게
             return jsonify({"ok": False, "error": type(e).__name__}), 500, {"Cache-Control": "no-store"}
-        return jsonify(payload), 200, {"Cache-Control": "no-store"}
+        out = payload
+        if rank_pins is not None and payload.get("view") == "list":
+            # 지정 목록은 바로바로 바뀌므로 20초 저장본에 넣지 않고 요청마다 붙임 (추적이 끝난 키워드는 뺌)
+            try:
+                active = {r["id"] for r in (payload.get("rows") or [])}
+                ids = [i for i in rank_pins.load(rank_dir()) if i in active]
+                out = dict(payload)
+                out["pins"] = {"ids": ids, "max": rank_pins.MAX_PINS}
+            except Exception:
+                out = payload
+        return jsonify(out), 200, {"Cache-Control": "no-store"}
 
     @app.route("/api/rank/detail")
     @login_required
@@ -416,6 +449,52 @@ def register_rank_stats(app, login_required, get_connection):
             return jsonify({"ok": False, "error": "not-found"}), 404, {"Cache-Control": "no-store"}
         return jsonify(res), 200, {"Cache-Control": "no-store"}
 
+    @app.route("/api/rank/pins", methods=["POST"])
+    @login_required
+    def api_rank_pins():
+        """오늘 화면에 보여 줄 키워드 하나를 지정/해제. 본문: {"id": 키워드번호, "pinned": true|false}"""
+        if rank_pins is None:
+            return _json({"ok": False, "error": "disabled"}, 404)
+        sent = request.headers.get("X-CSRF-Token", "")
+        expected = session.get("rank_csrf", "")
+        if not expected or not hmac.compare_digest(sent.encode("utf-8"), expected.encode("utf-8")):
+            return _json({"ok": False, "error": "csrf"}, 403)
+        origin = request.headers.get("Origin")
+        if origin and urllib.parse.urlparse(origin).netloc != request.host:
+            return _json({"ok": False, "error": "origin"}, 403)
+        body = request.get_json(silent=True) if request.is_json else None
+        if not isinstance(body, dict):
+            return _json({"ok": False, "error": "bad-request"}, 400)
+        tid, pinned = body.get("id"), body.get("pinned")
+        if isinstance(tid, bool) or not isinstance(tid, int) or tid <= 0 or not isinstance(pinned, bool):
+            return _json({"ok": False, "error": "bad-request"}, 400)
+        base = rank_dir()
+        if not os.path.isdir(base):
+            return _json({"ok": False, "error": "no-data"}, 503)
+        active, db = None, None
+        try:
+            db = open_rank_db()
+            if db is not None:
+                active = {r[0] for r in db.execute("SELECT id FROM tracked WHERE active = 1")}
+        except (sqlite3.Error, OSError):
+            active = None
+        finally:
+            if db is not None:
+                db.close()
+        if pinned:
+            if active is None:
+                return _json({"ok": False, "error": "no-data"}, 503)
+            if tid not in active:
+                return _json({"ok": False, "error": "not-found"}, 404)
+        status, ids = rank_pins.update(base, tid, pinned, active)
+        if active is not None:
+            ids = [i for i in ids if i in active]
+        if status == "limit":
+            return _json({"ok": False, "error": "limit", "ids": ids, "max": rank_pins.MAX_PINS}, 409)
+        if status != "ok":
+            return _json({"ok": False, "error": "write-failed"}, 500)
+        return _json({"ok": True, "ids": ids, "max": rank_pins.MAX_PINS})
+
 
 # ---------------------------------------------------------------- 화면
 PAGE_HTML = r"""<!DOCTYPE html>
@@ -424,6 +503,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>키워드 순위 - 호구다</title>
+<meta name="rank-csrf" content="__RANK_CSRF__">
 <link rel="icon" type="image/png" href="/static/favicon-v2.png">
 <script>
   (function () {
@@ -558,6 +638,19 @@ PAGE_HTML = r"""<!DOCTYPE html>
   .sp .sp-out { fill: var(--c-red); }
   .muted { color: var(--text-faint); }
 
+  /* 오늘 화면에 보여 줄 키워드 지정 (★ 켜짐 / ☆ 꺼짐: 색만으로 구분하지 않고 모양도 다름) */
+  .rk-table col.c-pin { width: 52px; }
+  .rk-table thead th.th-pin { text-align: center; }
+  .rk-table td.pin-cell { text-align: center; padding: 0; }
+  .pin-btn { font: inherit; font-size: 20px; line-height: 1; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; background: none; border: 0; border-radius: 10px; color: var(--text-faint); cursor: pointer;
+    transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1), color 160ms cubic-bezier(0.23, 1, 0.32, 1), transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+  .pin-btn[aria-pressed="true"] { color: var(--c-orange); }
+  .pin-btn:active { transform: scale(0.92); }
+  .pin-btn[aria-busy="true"] { opacity: 0.5; cursor: progress; }
+  @media (hover: hover) and (pointer: fine) { .pin-btn:hover { background: var(--row-hover); color: var(--c-orange); } }
+  .pin-note { font-size: 12px; line-height: 1.5; padding: 8px 12px; border-radius: 8px; margin: -2px 0 12px; background: var(--table-header-bg); color: var(--text-secondary); }
+  .pin-note.warn { background: var(--warn-bg); color: var(--warn-text); }
+
   tr.detail > td { padding: 12px 12px 14px; text-align: left; background: var(--bg-card); }
   .d-wrap { animation: fade-in 180ms cubic-bezier(0.23, 1, 0.32, 1); }
   @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
@@ -611,15 +704,15 @@ PAGE_HTML = r"""<!DOCTYPE html>
     .rk-table tbody th[scope="row"] { padding-left: 8px; }
     .rk-table thead th { padding: 8px 4px; }
     .rk { min-width: 40px; padding: 3px 4px; font-size: 13.5px; }
-    .rk-table col.c-rk { width: 50px; } .rk-table col.c-dl { width: 56px; } .rk-table col.c-sp { width: 62px; }
+    .rk-table col.c-rk { width: 50px; } .rk-table col.c-dl { width: 56px; } .rk-table col.c-sp { width: 62px; } .rk-table col.c-pin { width: 44px; }
     .kw { font-size: 13px; }
     .dl { font-size: 11.5px; }
     svg.sp { width: 56px; }
     .controls .grow { flex-basis: 100%; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .seg a, .seg button, .opt-toggle, .theme-toggle-knob { transition: none; }
-    .seg a:active, .seg button:active, .opt-toggle:active { transform: none; }
+    .seg a, .seg button, .opt-toggle, .theme-toggle-knob, .pin-btn { transition: none; }
+    .seg a:active, .seg button:active, .opt-toggle:active, .pin-btn:active { transform: none; }
     .d-wrap, .rk-table tr.row.flash { animation: none; }
   }
 </style>
@@ -649,6 +742,9 @@ PAGE_HTML = r"""<!DOCTYPE html>
     <button type="button" class="opt-toggle" id="mainToggle" aria-pressed="false" title="서비스에서 '대표'로 표시한 키워드만 보기">
       <span class="box" aria-hidden="true"></span>대표 키워드만
     </button>
+    <button type="button" class="opt-toggle" id="pinToggle" aria-pressed="false" title="오늘 화면에 보여 주도록 지정한 키워드만 보기" hidden>
+      <span class="box" aria-hidden="true"></span><span id="pinToggleText">오늘 화면 표시만 (0/10)</span>
+    </button>
   </div>
   <div class="controls row-find">
     <label class="field grow"><span class="sr">키워드 검색</span><input type="search" id="q" name="q" autocomplete="off" spellcheck="false" placeholder="예: 폴드8…"></label>
@@ -663,6 +759,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
     </label>
   </div>
   <div class="seg chips" id="chips" role="group" aria-label="상품 그룹"></div>
+  <div class="pin-note" id="pinNote" role="status" aria-live="polite" hidden></div>
 
   <div class="status-line" id="statusLine" aria-live="polite"><span class="dot"></span><span>불러오는 중…</span></div>
   <div class="banner" id="banner" role="status" hidden></div>
@@ -675,8 +772,8 @@ PAGE_HTML = r"""<!DOCTYPE html>
     <h2 id="listTitle">키워드별 순위</h2>
     <div class="table-wrap">
       <table class="rk-table" id="rkTable">
-        <colgroup><col><col class="c-rk"><col class="c-dl"><col class="c-sp"></colgroup>
-        <thead><tr><th scope="col">키워드</th><th scope="col">현재</th><th scope="col">어제 대비</th><th scope="col">추이</th></tr></thead>
+        <colgroup><col><col class="c-rk"><col class="c-dl"><col class="c-sp"><col class="c-pin" id="colPin" hidden></colgroup>
+        <thead><tr><th scope="col">키워드</th><th scope="col">현재</th><th scope="col">어제 대비</th><th scope="col">추이</th><th scope="col" class="th-pin" id="thPin" title="오늘 화면에 보여 줄 키워드 지정" hidden>표시</th></tr></thead>
         <tbody id="rkBody"></tbody>
       </table>
     </div>
@@ -691,7 +788,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       <li><b>주의 키워드</b>는 어제 같은 시각보다 5계단 이상 떨어졌거나, 10위 안에 있다가 밖으로 나간 키워드입니다.</li>
       <li>순위 서비스는 표에 최근 6~7일치만 담아 줍니다. 그래서 수집기가 매시 20분에 받아 쌓아 두며, 기록은 수집을 시작한 때부터 이어집니다.</li>
       <li>펼친 행의 <b>주문·결제금액</b>은 대시보드 주문 데이터(취소·반품 제외), <b>광고 노출·클릭·광고비</b>는 이 상품에 연결된 쇼핑검색광고 소재의 일별 합계입니다. 둘 다 키워드가 아니라 <b>상품 전체</b>의 숫자라서 같은 상품의 다른 키워드 효과가 섞여 있고, 순위와 겹쳐 보는 참고용입니다.</li>
-      <li>이 화면은 읽기만 합니다. 순위 서비스나 광고 설정을 바꾸지 않습니다.</li>
+      <li>이 화면은 순위 서비스나 광고 설정을 바꾸지 않습니다. 표의 <b>★/☆</b>는 <b>오늘 화면에 보여 줄 키워드</b>(최대 10개)를 고르는 단추이고, 이 목록만 대시보드 서버에 저장합니다. 오늘 화면에는 고른 키워드의 현재 순위·어제 대비·최근 24시간 그래프만 나옵니다.</li>
     </ul>
   </details>
 
@@ -734,10 +831,13 @@ PAGE_HTML = r"""<!DOCTYPE html>
       main: params.get('main') === '1',
       sort: SORTS.indexOf(params.get('sort')) >= 0 ? params.get('sort') : 'default',
       q: params.get('q') || '',
+      pinned: params.get('pins') === '1',
       open: parseInt(params.get('open'), 10) || 0
     };
     var REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     var DATA = null, chart = null, loadedAt = 0, detailSeq = 0;
+    var PINS = null, pinSet = {}, pinBusy = false, pinNoteTimer = null;      // 오늘 화면에 보여 줄 키워드 지정 (PINS가 null이면 이 기능 없음)
+    var CSRF = (document.querySelector('meta[name="rank-csrf"]') || {}).content || '';
 
     function $(id) { return document.getElementById(id); }
     function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]; }); }
@@ -763,6 +863,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       if (state.main) p.set('main', '1');
       if (state.sort !== 'default') p.set('sort', state.sort);
       if (state.q) p.set('q', state.q);
+      if (state.pinned) p.set('pins', '1');
       if (state.open) p.set('open', String(state.open));
       var qs = p.toString();
       try { history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '')); } catch (e) {}
@@ -826,6 +927,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       var rows = (DATA.rows || []).filter(function (r) {
         if (state.group && r.grp !== state.group) return false;
         if (state.main && !r.main) return false;
+        if (state.pinned && PINS && !pinSet[r.id]) return false;
         if (q && (r.keyword + ' ' + r.name).toLowerCase().indexOf(q) < 0) return false;
         return true;
       });
@@ -926,6 +1028,69 @@ PAGE_HTML = r"""<!DOCTYPE html>
       var el = $('chips'); el.innerHTML = h; el.hidden = groups.length < 2;
     }
 
+    // ---- 오늘 화면에 보여 줄 키워드 지정
+    function setPins(p) {
+      PINS = (p && p.ids) ? { ids: p.ids.slice(), max: p.max || 10 } : null;
+      pinSet = {};
+      if (PINS) PINS.ids.forEach(function (i) { pinSet[i] = true; });
+    }
+    function pinBtn(r) {
+      var on = !!pinSet[r.id];
+      return '<button type="button" class="pin-btn" data-pin="' + r.id + '" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + esc(r.keyword) + ' 오늘 화면에 표시" title="' + (on ? '오늘 화면에 표시 중 (누르면 해제)' : '오늘 화면에 표시') + '">' + (on ? '★' : '☆') + '</button>';
+    }
+    function refreshPinButtons() {
+      Array.prototype.forEach.call(document.querySelectorAll('button[data-pin]'), function (b) {
+        var on = !!pinSet[parseInt(b.getAttribute('data-pin'), 10)];
+        b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.textContent = on ? '★' : '☆';
+        b.title = on ? '오늘 화면에 표시 중 (누르면 해제)' : '오늘 화면에 표시';
+      });
+    }
+    function renderPinControls() {
+      var t = $('pinToggle'); if (!t) return;
+      t.hidden = !PINS; $('thPin').hidden = !PINS; $('colPin').hidden = !PINS;
+      if (!PINS) return;
+      t.setAttribute('aria-pressed', state.pinned ? 'true' : 'false'); t.querySelector('.box').textContent = state.pinned ? '✓' : '';
+      $('pinToggleText').textContent = '오늘 화면 표시만 (' + PINS.ids.length + '/' + PINS.max + ')';
+    }
+    function pinNote(msg, warn) {
+      var el = $('pinNote'); clearTimeout(pinNoteTimer);
+      if (!msg) { el.hidden = true; return; }
+      el.textContent = msg; el.className = 'pin-note' + (warn ? ' warn' : ''); el.hidden = false;
+      pinNoteTimer = setTimeout(function () { el.hidden = true; }, 9000);
+    }
+    function togglePin(id, btn) {
+      if (!PINS || pinBusy) return;
+      var want = !pinSet[id], row = (DATA.rows || []).filter(function (x) { return x.id === id; })[0];
+      pinBusy = true; if (btn) btn.setAttribute('aria-busy', 'true');
+      function done() { pinBusy = false; if (btn) btn.removeAttribute('aria-busy'); }
+      fetch('/api/rank/pins', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF },
+        body: JSON.stringify({ id: id, pinned: want })
+      }).then(function (r) {
+        return r.json().then(function (j) { return { s: r.status, j: j || {} }; }, function () { return { s: r.status, j: {} }; });
+      }).then(function (res) {
+        done();
+        var j = res.j, n;
+        if (res.s === 200 && j.ok) {
+          setPins({ ids: j.ids, max: j.max }); n = PINS.ids.length;
+          pinNote(want ? '‘' + (row ? row.keyword : '') + '’를 오늘 화면에 표시합니다. (' + n + '/' + PINS.max + ')' : '오늘 화면 표시를 해제했습니다. (' + n + '/' + PINS.max + ')', false);
+        } else if (res.s === 409) {
+          setPins({ ids: j.ids || PINS.ids, max: j.max || PINS.max });
+          pinNote('오늘 화면에는 최대 ' + PINS.max + '개까지 표시할 수 있습니다. 다른 키워드의 ★를 먼저 해제해 주세요.', true);
+        } else if (res.s === 404) {
+          pinNote('이 키워드는 더 이상 추적되지 않습니다. 목록을 새로 불러옵니다.', true); load(false);
+        } else if (res.s === 403) {
+          pinNote('화면이 오래되어 저장하지 못했습니다. 새로고침한 뒤 다시 눌러 주세요.', true);
+        } else {
+          pinNote('저장하지 못했습니다. 잠시 뒤 다시 눌러 주세요.', true);
+        }
+        refreshPinButtons(); renderPinControls();
+      }, function () {
+        done(); pinNote('저장하지 못했습니다. 연결을 확인하고 다시 눌러 주세요.', true);
+      });
+    }
+
     // ---- 표
     function rowHtml(r, flat) {
       var d = deltaInfo(r), isOpen = state.open === r.id;
@@ -936,15 +1101,15 @@ PAGE_HTML = r"""<!DOCTYPE html>
         + '<span class="pn" title="' + esc(r.name) + '">' + esc(r.name) + '</span></button></th>'
         + '<td>' + rankPill(r.cur) + '</td>'
         + '<td class="dl ' + d.cls + '" aria-label="' + esc(d.label) + '">' + esc(d.t) + '</td>'
-        + '<td>' + spark(r) + '</td></tr>';
-      h += '<tr class="detail" id="d' + r.id + '"' + (isOpen ? '' : ' hidden') + '><td colspan="4"><div class="d-body" data-for="' + r.id + '"></div></td></tr>';
+        + '<td>' + spark(r) + '</td>' + (PINS ? '<td class="pin-cell">' + pinBtn(r) + '</td>' : '') + '</tr>';
+      h += '<tr class="detail" id="d' + r.id + '"' + (isOpen ? '' : ' hidden') + '><td colspan="' + (PINS ? 5 : 4) + '"><div class="d-body" data-for="' + r.id + '"></div></td></tr>';
       return h;
     }
     function renderTable() {
       var rows = filteredRows(), body = $('rkBody'), h = '', flat = state.sort !== 'default';
       if (!rows.length) {
         body.innerHTML = '';
-        var eb = $('emptyBox'); eb.textContent = '조건에 맞는 키워드가 없습니다. 그룹·검색어·\'대표 키워드만\' 설정을 확인해 주세요.'; eb.hidden = false;
+        var eb = $('emptyBox'); eb.textContent = (state.pinned && PINS && !PINS.ids.length) ? '아직 오늘 화면에 보여 주도록 지정한 키워드가 없습니다. ‘오늘 화면 표시만’을 끄고 표의 ☆를 눌러 지정해 보세요.' : '조건에 맞는 키워드가 없습니다. 그룹·검색어·‘대표 키워드만’·‘오늘 화면 표시만’ 설정을 확인해 주세요.'; eb.hidden = false;
         $('listSection').hidden = true;
         renderCards([]); renderAttention([]);
         return;
@@ -955,7 +1120,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       } else {
         var last = null;
         rows.forEach(function (r) {
-          if (r.grp !== last) { last = r.grp; var c = rows.filter(function (x) { return x.grp === r.grp; }).length; h += '<tr class="gh"><th colspan="4" scope="rowgroup">' + esc(r.grp) + ' (' + c + ')</th></tr>'; }
+          if (r.grp !== last) { last = r.grp; var c = rows.filter(function (x) { return x.grp === r.grp; }).length; h += '<tr class="gh"><th colspan="' + (PINS ? 5 : 4) + '" scope="rowgroup">' + esc(r.grp) + ' (' + c + ')</th></tr>'; }
           h += rowHtml(r, false);
         });
       }
@@ -1098,7 +1263,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
 
     // ---- 불러오기
     function render() {
-      renderStatus(); renderChips();
+      renderStatus(); renderChips(); renderPinControls();
       var view = DATA.view;
       if (view !== 'list') {
         $('cards').hidden = true; $('attn').hidden = true; $('listSection').hidden = true;
@@ -1115,7 +1280,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       return fetch(qs, { credentials: 'same-origin', cache: 'no-store' })
         .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
         .then(function (d) {
-          DATA = d; loadedAt = Date.now();
+          DATA = d; loadedAt = Date.now(); setPins(d.pins);
           if (state.group && (DATA.groups || []).length && !DATA.groups.some(function (g) { return g.name === state.group; })) { state.group = ''; syncUrl(); }   // 없어진 그룹이 주소에 남아 있으면 전체로
           render();
           if (initial && state.open) { var tr = document.querySelector('tr.row[data-id="' + state.open + '"]'); if (tr && tr.scrollIntoView) tr.scrollIntoView({ block: 'center' }); }
@@ -1131,6 +1296,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       Array.prototype.forEach.call(document.querySelectorAll('#rangeSeg button'), function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-range') === state.days ? 'true' : 'false'); });
       var m = $('mainToggle'); m.setAttribute('aria-pressed', state.main ? 'true' : 'false'); m.querySelector('.box').textContent = state.main ? '✓' : '';
       $('sort').value = state.sort; $('q').value = state.q;
+      renderPinControls();
     }
     function openFromOutside(id) {
       var r = (DATA.rows || []).filter(function (x) { return x.id === id; })[0];
@@ -1148,6 +1314,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
         state.days = b.getAttribute('data-range'); syncControls(); syncUrl(); load(false);
       });
       $('mainToggle').addEventListener('click', function () { state.main = !state.main; syncControls(); syncUrl(); renderTable(); });
+      $('pinToggle').addEventListener('click', function () { state.pinned = !state.pinned; syncControls(); syncUrl(); renderTable(); });
       $('sort').addEventListener('change', function () { state.sort = this.value; syncUrl(); renderTable(); });
       var qt = null;
       $('q').addEventListener('input', function () { var v = this.value; clearTimeout(qt); qt = setTimeout(function () { state.q = v; syncUrl(); renderTable(); }, 120); });
@@ -1156,6 +1323,8 @@ PAGE_HTML = r"""<!DOCTYPE html>
         state.group = b.getAttribute('data-group'); syncUrl(); renderChips(); renderTable();
       });
       $('rkBody').addEventListener('click', function (e) {
+        var pb = e.target.closest('button[data-pin]');
+        if (pb) { togglePin(parseInt(pb.getAttribute('data-pin'), 10), pb); return; }
         var other = e.target.closest('button[data-open]');
         if (other) { openFromOutside(parseInt(other.getAttribute('data-open'), 10)); return; }
         if (e.target.closest('.d-body')) return;

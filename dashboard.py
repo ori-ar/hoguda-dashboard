@@ -843,6 +843,55 @@ TEMPLATE = """
   .chart-row section { margin-bottom: 0; }
   .nr-stats { margin-top: 12px; font-size: 13px; color: var(--text-secondary); line-height: 1.8; }
 
+  /* ---- 관심 키워드 순위 (순위 화면에서 ★로 고른 키워드만 보여 주는 읽기 전용 구역. 색만으로 구분하지 않고 글자도 함께) ---- */
+  .rkp[hidden] { display: none; }
+  .rkp-asof { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .rkp-note { margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; font-size: 12px; line-height: 1.5; background: var(--table-header-bg); color: var(--text-secondary); }
+  .rkp-note.warn { background: #fff4dd; color: #8a5a00; }
+  [data-theme="dark"] .rkp-note.warn { background: #3a3014; color: #ffd479; }
+  .rkp .table-scroll table { min-width: 0; }
+  .rkp-table { table-layout: fixed; }
+  .rkp-table col.k1 { width: 92px; } .rkp-table col.k2 { width: 120px; } .rkp-table col.k3 { width: 190px; } .rkp-table col.k4 { width: 140px; }
+  .rkp-table th, .rkp-table td { vertical-align: middle; white-space: nowrap; }
+  .rkp-table th.c, .rkp-table td.c { text-align: center; }
+  .rkp-table th.r, .rkp-table td.r { text-align: right; }
+  .rkp-table td.rkp-kw { white-space: normal; min-width: 0; }
+  .rkp-kwlink { display: block; font-weight: 700; color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; line-height: 1.4; }
+  .rkp-kwlink:hover { text-decoration: underline; }
+  .rkp-kwlink:focus-visible, .rkp-foot a:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; border-radius: 4px; }
+  .rkp-pname { display: block; margin-top: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-muted); }
+  .rkp-sub { display: block; margin-top: 2px; font-size: 11px; color: var(--text-faint); }
+  .rkp-range { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .rkp-foot { margin: 8px 2px 0; font-size: 12px; color: var(--text-faint); line-height: 1.6; }
+  .rkp-foot, .rkp-note { word-break: keep-all; overflow-wrap: anywhere; }
+  .rkp-foot a { color: var(--color-blue); text-decoration: none; }
+  svg.rkp-sp { display: block; margin: 0 auto; width: 150px; height: auto; overflow: visible; }
+  .rkp-sp path { fill: none; stroke: var(--color-blue); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+  .rkp-sp .sp-last { fill: var(--color-blue); }
+  .rkp-sp .sp-out { fill: #d92b2b; }
+  .rk-pill { display: inline-block; min-width: 46px; text-align: center; padding: 3px 9px; border-radius: 8px; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; background: var(--table-header-bg); color: var(--text-primary); }
+  .rk-pill small { font-size: 10.5px; font-weight: 600; }
+  .rk-pill.t1 { background: rgba(3,162,74,0.12); color: #027a37; }
+  .rk-pill.t2 { background: rgba(3,162,74,0.07); color: #027a37; }
+  .rk-pill.t4 { background: #fff4dd; color: #8a5a00; }
+  .rk-pill.t5 { background: #ffe5e5; color: #a61b1b; font-size: 12px; }
+  .rk-pill.t0 { background: transparent; color: var(--text-faint); font-weight: 500; font-size: 12px; }
+  [data-theme="dark"] .rk-pill.t1, [data-theme="dark"] .rk-pill.t2 { color: #4ade80; }
+  [data-theme="dark"] .rk-pill.t4 { background: #3a3014; color: #ffd479; }
+  [data-theme="dark"] .rk-pill.t5 { background: #3d1a1a; color: #ff9a9a; }
+  .rk-dl { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rk-dl.up { color: #c42020; } .rk-dl.down { color: #2450c4; } .rk-dl.flat { color: var(--text-faint); font-weight: 500; }
+  [data-theme="dark"] .rk-dl.up { color: #ff8a8a; } [data-theme="dark"] .rk-dl.down { color: #8fb0ff; }
+  @media (max-width: 640px) {
+    .rkp-hide-m { display: none; }
+    svg.rkp-sp { width: 88px; }
+    .rkp-table col.k1 { width: 76px; } .rkp-table col.k2 { width: 78px; } .rkp-table col.k3 { width: 96px; }
+    .rkp-table th, .rkp-table td { padding: 9px 4px; }
+    .rkp-table td.rkp-kw, .rkp-table th:first-child { padding-left: 10px; }
+    .rkp-table th:nth-child(4), .rkp-table td:nth-child(4) { padding-right: 10px; }
+    .rk-pill { min-width: 0; padding: 3px 6px; }
+  }
+
   /* ---- 판매 속도 점검 / 마감 예상 / 유입경로 건당 금액 (색만으로 구분하지 않고 글자 라벨을 항상 함께 표시) ---- */
   .pace-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
   .pace-card { background: var(--bg-card); border-radius: 12px; padding: 18px 20px; box-shadow: var(--card-shadow);
@@ -1477,6 +1526,19 @@ TEMPLATE = """
     </div>
   </section>
   #}
+
+  <section class="rkp" id="rkPinSection" aria-labelledby="rkPinTitle" hidden>
+    <h2 id="rkPinTitle">관심 키워드 순위<span class="rkp-asof" id="rkPinAsOf"></span></h2>
+    <p class="rkp-note" id="rkPinNote" role="status" hidden></p>
+    <div class="table-scroll">
+      <table class="rkp-table">
+        <colgroup><col><col class="k1"><col class="k2"><col class="k3"><col class="k4 rkp-hide-m"></colgroup>
+        <thead><tr><th scope="col">키워드</th><th scope="col" class="c">현재</th><th scope="col" class="c">어제 대비</th><th scope="col" class="c">최근 24시간</th><th scope="col" class="r rkp-hide-m">24시간 범위</th></tr></thead>
+        <tbody id="rkPinBody"></tbody>
+      </table>
+    </div>
+    <p class="rkp-foot" id="rkPinFoot"></p>
+  </section>
 
   <section>
     <h2>발송기준 매출 (예상 기준금액 계산기) <span class="live-badge"><span class="live-dot"></span>LIVE</span></h2>
@@ -2743,6 +2805,83 @@ TEMPLATE = """
         tbody.innerHTML = html;
       }
 
+      // ---- 관심 키워드 순위 (순위 화면에서 ★로 지정한 키워드만, 읽기 전용 표시) ----
+      let RANK_PINS = {{ rank_pins_json | safe }};
+
+      function rkTier(r) { return r <= 3 ? 1 : r <= 10 ? 2 : r <= 40 ? 3 : 4; }
+      function rkPill(c) {
+        if (!c) return '<span class="rk-pill t0">측정 없음</span>';
+        if (c.o) return '<span class="rk-pill t5">200위 밖</span>';
+        return '<span class="rk-pill t' + rkTier(c.r) + '">' + c.r + '<small>위</small></span>';
+      }
+      // 어제 같은 시각 대비 (순위 화면과 같은 규칙: 좋아지면 ▲ 빨강, 나빠지면 ▼ 파랑, 200위 밖이 끼면 계단 수 대신 글자)
+      function rkDeltaInfo(c, p) {
+        if (!c || !p) return { t: '-', cls: 'flat', label: '비교할 어제 값 없음' };
+        if (c.o && p.o) return { t: '권외 유지', cls: 'flat', label: '200위 밖 유지' };
+        if (!c.o && p.o) return { t: '▲ 권외탈출', cls: 'up', label: '200위 밖에서 ' + c.r + '위로 상승' };
+        if (c.o && !p.o) return { t: '▼ 권외', cls: 'down', label: p.r + '위에서 200위 밖으로 하락' };
+        const d = p.r - c.r;
+        if (d > 0) return { t: '▲ ' + d, cls: 'up', label: d + '계단 상승' };
+        if (d < 0) return { t: '▼ ' + (-d), cls: 'down', label: (-d) + '계단 하락' };
+        return { t: '유지', cls: 'flat', label: '어제와 같은 순위' };
+      }
+      function rkRangeText(it) {
+        const hasBest = it.best != null;
+        if (!hasBest && !it.out_n) return '-';
+        const lo = hasBest ? it.best + '위' : '200위 밖';
+        const hi = it.out_n ? '200위 밖' : (it.worst != null ? it.worst + '위' : lo);
+        return lo === hi ? lo : (lo + '~' + hi);
+      }
+      // 최근 24시간 그래프: 위쪽일수록 높은 순위. 최소 4계단 폭으로 그려서 1위와 2위 같은 작은 변동이 크게 보이지 않게 함. 빨간 점 = 200위 밖, 끊긴 곳 = 측정 없음
+      function rkSpark(it) {
+        const s = it.spark || [], n = s.length, W = 160, H = 36, pad = 4;
+        const nums = s.filter(x => x > 0), hasOut = s.some(x => x < 0);
+        if (!nums.length && !hasOut) return '<span class="rkp-sub">기록 없음</span>';
+        const lo = nums.length ? Math.min.apply(null, nums) : 1, hi = nums.length ? Math.max.apply(null, nums) : 1;
+        const span = Math.max(hi - lo, 4), off = (span - (hi - lo)) / 2;
+        const X = k => n > 1 ? pad + k * (W - 2 * pad) / (n - 1) : W / 2;
+        const Y = v => pad + (v - lo + off) / span * (H - 2 * pad);
+        let path = '', pen = false, dots = '', lastI = -1;
+        for (let i = 0; i < n; i++) {
+          const v = s[i];
+          if (v > 0) { path += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; lastI = i; }
+          else { pen = false; if (v < 0) dots += '<circle class="sp-out" cx="' + X(i).toFixed(1) + '" cy="' + (H - pad) + '" r="2"/>'; }
+        }
+        const last = lastI >= 0 ? '<circle class="sp-last" cx="' + X(lastI).toFixed(1) + '" cy="' + Y(s[lastI]).toFixed(1) + '" r="2.4"/>' : '';
+        const label = it.keyword + ' 최근 24시간 순위 그래프, 범위 ' + rkRangeText(it);
+        return '<svg class="rkp-sp" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + escapeHTML(label) + '"><path d="' + path + '"/>' + dots + last + '</svg>';
+      }
+      function rkRenderPins() {
+        const sec = document.getElementById('rkPinSection'); if (!sec) return;
+        const p = RANK_PINS;
+        if (!p || !p.show) { sec.hidden = true; return; }
+        document.getElementById('rkPinAsOf').textContent = p.as_of_label ? (p.as_of_label + ' 기준') : '';
+        const items = p.items || [];
+        const warn = !!(p.level && p.level !== 'ok');
+        let noteText = '';
+        if (!items.length) noteText = p.message || '아직 쌓인 순위가 없습니다.';
+        else if (warn && p.message) noteText = p.message;
+        const note = document.getElementById('rkPinNote');
+        note.textContent = noteText; note.hidden = !noteText; note.className = 'rkp-note' + (warn ? ' warn' : '');
+        let html = '';
+        items.forEach(it => {
+          const d = rkDeltaInfo(it.cur, it.d24);
+          const curNote = it.cur_label ? '<span class="rkp-sub">' + escapeHTML(it.cur_label) + ' 값</span>' : '';
+          html += '<tr>' +
+            '<td class="rkp-kw"><a class="rkp-kwlink" href="/rank?open=' + encodeURIComponent(it.id) + '">' + escapeHTML(it.keyword) + '</a>' +
+              (it.name ? '<span class="rkp-pname" title="' + escapeHTML(it.name) + '">' + escapeHTML(it.name) + '</span>' : '') + '</td>' +
+            '<td class="c">' + rkPill(it.cur) + curNote + '</td>' +
+            '<td class="c"><span class="rk-dl ' + d.cls + '" aria-label="' + escapeHTML(d.label) + '">' + escapeHTML(d.t) + '</span></td>' +
+            '<td class="c">' + rkSpark(it) + '</td>' +
+            '<td class="r rkp-hide-m"><span class="rkp-range">' + escapeHTML(rkRangeText(it)) + '</span></td></tr>';
+        });
+        document.getElementById('rkPinBody').innerHTML = html;
+        sec.querySelector('.table-scroll').hidden = !items.length;
+        document.getElementById('rkPinFoot').innerHTML = '순위는 1시간마다 갱신됩니다(측정 후 약 20분 뒤 반영). 보여 줄 키워드는 순위 화면의 ★로 최대 ' + (p.max || 10) + '개까지 고릅니다.' +
+          (p.missing > 0 ? ' 추적이 끝난 키워드 ' + p.missing + '개는 표시하지 않았습니다.' : '') + ' <a href="/rank?pins=1">키워드 순위 화면 열기</a>';
+        sec.hidden = false;
+      }
+
       function updateVisitorStats(stats) {
         const valueEl = document.getElementById('recentVisitorValue');
         const countEl = document.getElementById('recentVisitorCount');
@@ -3214,6 +3353,8 @@ TEMPLATE = """
         try { fn(); } catch (e) { console.warn('추가 카드 갱신 오류:', e); }
       }
 
+      safeUpdate(rkRenderPins);   // 처음 화면: 서버가 실어 보낸 정보로 한 번 그림
+
       async function refresh() {
         // 서버가 느려졌을 때 응답 없는 요청이 쌓이지 않도록 20초가 넘으면 포기하고 재시도 흐름으로 넘김
         const ctrl = new AbortController();
@@ -3236,6 +3377,8 @@ TEMPLATE = """
           updateTopChart(window.categoryChartInstance, 'categoryChart', data.category);
           updateTopChart(window.topInflowChartInstance, 'topInflowChart', data.top_inflow);
           updateRecentOrders(data.recent_orders);
+          RANK_PINS = data.rank_pins || null;
+          safeUpdate(rkRenderPins);
 
           if (PAGE === 'today') {
             setText('nextUpdateText', data.next_update);
@@ -6627,6 +6770,43 @@ def get_new_order_feed(now):
     ]
 
 
+try:
+    import rank_pins
+    import rank_stats as _rank_stats_mod
+except ImportError:
+    rank_pins = None
+    _rank_stats_mod = None
+_rank_pins_error_logged = False
+
+
+def get_rank_pins_panel():
+    """오늘 화면의 '관심 키워드 순위' 구역에 실을 정보 (순위 화면에서 ★로 지정한 키워드만).
+    지정이 없거나, 순위 수집이 아직 없거나, 읽는 중 문제가 생기면 None - 화면의 다른 부분에는 영향을 주지 않습니다."""
+    global _rank_pins_error_logged
+    if rank_pins is None or _rank_stats_mod is None:
+        return None
+    try:
+        ids = rank_pins.load(_rank_stats_mod.rank_dir())
+        if not ids:
+            return None
+        payload = _rank_stats_mod.cached_list(1)
+        return rank_pins.build_panel(ids, payload, _rank_stats_mod._short)
+    except Exception as e:  # 순위 때문에 대시보드가 멈추면 안 되므로 모든 예외를 삼킴
+        if not _rank_pins_error_logged:
+            _rank_pins_error_logged = True
+            print(f"관심 키워드 순위 꺼짐(읽기 오류): {type(e).__name__}")
+        return None
+
+
+def pins_as_script_json(panel) -> str:
+    """<script> 안에 그대로 넣어도 안전한 JSON (키워드·상품명에 </script> 같은 글자가 있어도 깨지지 않게)"""
+    return (
+        json.dumps(panel, ensure_ascii=False)
+        .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    )
+
+
 def get_live_snapshot(
     period: str, compare_mode: str = "yesterday", compare_date_str: str = None, settle_date_str: str = None
 ) -> dict:
@@ -6949,14 +7129,17 @@ def api_today():
         compare_mode = "yesterday"
     compare_date_str = request.args.get("date")
     settle_date_str = request.args.get("settle_date")
-    return jsonify(
-        cached_api_result(
-            ("today", compare_mode, compare_date_str, settle_date_str),
-            lambda: get_live_snapshot(
-                "today", compare_mode=compare_mode, compare_date_str=compare_date_str, settle_date_str=settle_date_str
-            ),
-        )
+    snapshot = cached_api_result(
+        ("today", compare_mode, compare_date_str, settle_date_str),
+        lambda: get_live_snapshot(
+            "today", compare_mode=compare_mode, compare_date_str=compare_date_str, settle_date_str=settle_date_str
+        ),
     )
+    # 관심 키워드 순위는 저장해 둔 스냅샷(최대 2분 묵음)에 넣지 않고 요청마다 새로 붙임:
+    # 순위 화면에서 방금 지정·해제한 것이 오늘 화면을 열자마자 되돌아가 보이면 안 되므로
+    out = dict(snapshot)
+    out["rank_pins"] = get_rank_pins_panel()
+    return jsonify(out)
 
 
 @app.route("/api/recent")
@@ -7209,6 +7392,7 @@ def render_period_page(
         visitor_window_comparison_week=visitor_window_comparison_week,
         next_update=next_update,
         refresh_seconds=refresh_seconds,
+        rank_pins_json=pins_as_script_json(get_rank_pins_panel() if period == "today" else None),
     )
 
 
