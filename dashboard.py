@@ -614,6 +614,12 @@ TEMPLATE = """
     --chart-grid-color: rgba(0,0,0,0.08);
     --chart-tick-color: #666666;
     --chart-legend-color: #333333;
+    --if-bar-1: #3b4ecb;
+    --if-bar-2: #8b97e6;
+    --if-bar-3: #bcc3f0;
+    --if-track: #eef0f6;
+    --if-up: #047a38;
+    --if-down: #b3202f;
   }
   [data-theme="dark"] {
     --bg-page: #14141f;
@@ -638,6 +644,12 @@ TEMPLATE = """
     --chart-grid-color: rgba(255,255,255,0.1);
     --chart-tick-color: #b8b8c4;
     --chart-legend-color: #e4e4ea;
+    --if-bar-1: #7c8cf5;
+    --if-bar-2: #5a68cf;
+    --if-bar-3: #474d8c;
+    --if-track: #2a2a3e;
+    --if-up: #6ee7a0;
+    --if-down: #ff9aa6;
   }
   body { font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; background: var(--bg-page); margin: 0; padding: 24px; color: var(--text-primary); transition: background 0.2s, color 0.2s; }
   h1 { font-size: 20px; margin-bottom: 4px; }
@@ -1092,6 +1104,64 @@ TEMPLATE = """
   [data-theme="dark"] .inflow-delta.up { color: #6ee7a0; }
   [data-theme="dark"] .inflow-delta.down { color: #ff9aa6; }
   .inflow-note { margin-top: 8px; font-size: 12px; color: var(--text-faint); line-height: 1.5; }
+
+  /* ---- 유입경로 흐름(막대): 건수 많은 순 상위 5개 + 펼치기, 표는 맨 아래 '자세히 보기'에 접어 둠 ---- */
+  .inflow-flow .if-summary { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.45; color: var(--text-primary); overflow-wrap: anywhere; }
+  .inflow-flow .if-summary strong { color: var(--color-blue); }
+  .inflow-flow .if-total { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; font-size: 13px; color: var(--text-secondary); }
+  .inflow-flow[data-state="loading"] .if-body, .inflow-flow[data-state="error"] .if-body, .inflow-flow[data-state="empty"] .if-body { display: none; }
+  .inflow-flow .if-share { display: flex; gap: 2px; height: 14px; margin: 14px 0 6px; border-radius: 7px; overflow: hidden; background: var(--if-track); }
+  .inflow-flow .if-seg { flex: 1 1 0; min-width: 0; }
+  .inflow-flow .if-seg.r1 { background: var(--if-bar-1); }
+  .inflow-flow .if-seg.r2 { background: var(--if-bar-2); }
+  .inflow-flow .if-seg.r3 { background: var(--if-bar-3); }
+  .inflow-flow .if-list { list-style: none; margin: 0; padding: 0; }
+  .inflow-flow .if-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name nums" "track track" "sub sub"; align-items: baseline; gap: 4px 10px; padding: 12px 0; border-top: 1px solid var(--border-light); }
+  .inflow-flow .if-list > .if-row:first-child { border-top: 0; }
+  .inflow-flow .if-name { grid-area: name; min-width: 0; font-size: 14px; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+  .inflow-flow .if-nums { grid-area: nums; display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; font-variant-numeric: tabular-nums; }
+  .inflow-flow .if-count { font-size: 15px; font-weight: 700; color: var(--text-primary); white-space: nowrap; }
+  .inflow-flow .if-chip { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border-input); font-size: 12px; font-weight: 600; line-height: 1.5; white-space: nowrap; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .inflow-flow .if-chip.up { color: var(--if-up); border-color: var(--if-up); }
+  .inflow-flow .if-chip.down { color: var(--if-down); border-color: var(--if-down); }
+  .inflow-flow .if-chip.new { color: var(--color-blue); border-color: var(--color-blue); }
+  .inflow-flow .if-chip.none { font-weight: 400; }
+  .inflow-flow .if-track { grid-area: track; position: relative; display: block; height: 10px; margin: 6px 0; border-radius: 5px; background: var(--if-track); }
+  .inflow-flow .if-bar { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--if-bar-3); }
+  .inflow-flow .if-bar.r1 { background: var(--if-bar-1); }
+  .inflow-flow .if-bar.r2 { background: var(--if-bar-2); }
+  .inflow-flow .if-tick { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--text-primary); box-shadow: 0 0 0 1px var(--bg-card); }
+  .inflow-flow .if-sub { grid-area: sub; display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+  .inflow-flow .if-level { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); }
+  .inflow-flow .lv-mark { display: inline-block; flex: none; box-sizing: border-box; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--text-secondary); }
+  .inflow-flow .if-level.high .lv-mark { background: var(--text-secondary); }
+  .inflow-flow .if-level.same .lv-mark { background: linear-gradient(90deg, var(--text-secondary) 50%, transparent 50%); }
+  .inflow-flow .if-more, .inflow-flow .if-detail > summary { box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 44px; margin-top: 4px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--detail-btn-bg); color: var(--text-secondary); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; touch-action: manipulation; transition: background-color 150ms ease-out, transform 120ms ease-out; }
+  .inflow-flow .if-more[hidden] { display: none; }
+  .inflow-flow .if-more:hover, .inflow-flow .if-detail > summary:hover { background: var(--detail-btn-bg-hover); }
+  .inflow-flow .if-more:active, .inflow-flow .if-detail > summary:active { transform: scale(0.98); }
+  .inflow-flow .if-more:focus-visible, .inflow-flow .if-detail > summary:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
+  .inflow-flow .if-rest[hidden] { display: none; }
+  .inflow-flow .if-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 12px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+  .inflow-flow .if-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .inflow-flow .lg-bar { display: inline-block; width: 18px; height: 8px; border-radius: 4px; background: var(--if-bar-1); }
+  .inflow-flow .lg-tick { display: inline-block; width: 2px; height: 14px; border-radius: 1px; background: var(--text-primary); box-shadow: 0 0 0 1px var(--bg-card); }
+  .inflow-flow .if-detail { margin-top: 12px; }
+  .inflow-flow .inflow-note { color: var(--text-secondary); }
+  .inflow-flow .if-detail > summary { list-style: none; }
+  .inflow-flow .if-detail > summary::-webkit-details-marker { display: none; }
+  .inflow-flow .if-detail > summary::after { content: ""; width: 6px; height: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translateY(-2px); transition: transform 150ms ease-out; }
+  .inflow-flow .if-detail[open] > summary::after { transform: rotate(-135deg) translateY(-2px); }
+  .inflow-flow .if-detail .table-scroll { margin-top: 10px; }
+  @media (min-width: 760px) {
+    .inflow-flow .if-row { grid-template-columns: minmax(150px, 210px) minmax(0, 1fr) 150px minmax(170px, 230px); grid-template-areas: "name track nums sub"; align-items: center; gap: 0 16px; padding: 10px 0; }
+    .inflow-flow .if-track { margin: 0; }
+    .inflow-flow .if-sub { flex-direction: column; gap: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .inflow-flow .if-more, .inflow-flow .if-detail > summary, .inflow-flow .if-detail > summary::after { transition: none; }
+    .inflow-flow .if-more:active, .inflow-flow .if-detail > summary:active { transform: none; }
+  }
   .chart-box-timeline { height: 280px; }
   .donut-wrap { position: relative; height: 200px; }
   .nr-bar { display: flex; width: 100%; height: 34px; border-radius: 8px; overflow: hidden; }
@@ -1559,15 +1629,31 @@ TEMPLATE = """
     </section>
   </div>
   <section aria-labelledby="inflowStatsTitle">
-    <h2 id="inflowStatsTitle">{{ period_label }} 유입경로별 건수 · 건당 금액</h2>
-    <div class="chart-box">
-      <div class="table-scroll">
-        <table class="inflow-table">
-          <thead><tr><th>유입경로</th><th>주문 건수</th><th>매출</th><th>건당 금액</th><th id="inflowCompareHead">비교일 건당 금액</th></tr></thead>
-          <tbody id="inflowStatsBody"><tr><td colspan="5">불러오는 중…</td></tr></tbody>
-        </table>
+    <h2 id="inflowStatsTitle">{{ period_label }} 유입경로별 주문 흐름</h2>
+    <div class="chart-box inflow-flow" id="inflowFlow" data-state="loading">
+      <p class="if-summary" id="ifSummary">불러오는 중…</p>
+      <div class="if-total" id="ifTotal"></div>
+      <div class="if-body">
+        <div class="if-share" id="ifShare" aria-hidden="true"></div>
+        <ol class="if-list" id="ifList"></ol>
+        <button type="button" class="if-more" id="ifMore" aria-expanded="false" aria-controls="ifRest" hidden></button>
+        <ol class="if-list if-rest" id="ifRest" hidden></ol>
+        <div class="if-legend" id="ifLegend">
+          <span><i class="lg-bar" aria-hidden="true"></i>오늘 건수</span>
+          <span><i class="lg-tick" aria-hidden="true"></i><span id="ifLegendCmp">비교일 같은 시각 건수</span></span>
+          <span>주문이 5건 미만인 경로는 변화와 건당 금액을 판단하지 않아요</span>
+        </div>
+        <details class="if-detail" id="inflowDetail">
+          <summary>자세히 보기: 매출·건당 금액 표</summary>
+          <div class="table-scroll">
+            <table class="inflow-table">
+              <thead><tr><th>유입경로</th><th>주문 건수</th><th>매출</th><th>건당 금액</th><th id="inflowCompareHead">비교일 건당 금액</th></tr></thead>
+              <tbody id="inflowStatsBody"><tr><td colspan="5">불러오는 중…</td></tr></tbody>
+            </table>
+          </div>
+          <div class="inflow-note">건수는 주문번호 기준(평균 객단가와 같은 방식)입니다. 위 막대의 눈금은 비교일의 같은 시각(정시)까지의 건수이고, 변화가 10% 미만이거나 3건 미만이면 '비슷'으로 봅니다. '건당 금액'의 높음·낮음은 오늘 전체 평균보다 10% 이상 높거나 낮은 경우예요. 표의 비교일 건당 금액은 하루 전체 기준이라 건수·매출은 직접 비교하지 않고, 주문이 5건 미만인 경로는 증감률을 표시하지 않습니다. 한 주문 안의 상품들이 서로 다른 경로로 잡히면 경로별로 각각 세어져서, 경로별 건수의 합이 '전체'보다 몇 건 많을 수 있어요.</div>
+        </details>
       </div>
-      <div class="inflow-note">건수는 주문번호 기준(평균 객단가와 같은 방식)입니다. 비교일은 하루 전체의 건당 금액이라 건수·매출은 직접 비교하지 않고 건당 금액만 비교하며, 주문이 5건 미만인 경로는 증감률을 표시하지 않습니다. 한 주문 안의 상품들이 서로 다른 경로로 잡히면 경로별로 각각 세어져서, 경로별 건수의 합이 '전체'보다 몇 건 많을 수 있어요.</div>
     </div>
   </section>
   <section>
@@ -2479,6 +2565,7 @@ TEMPLATE = """
       const REFRESH_MS = {{ refresh_seconds }} * 1000;
       {% if page == 'today' %}
       const COMPARE_SHORT_LABEL = {{ compare_label | tojson }};
+      const COMPARE_PHRASE = {{ ('1주일 전' if compare_mode == 'week' else ('어제' if compare_mode == 'yesterday' else compare_label)) | tojson }};
       const API_URL = '/api/today?compare=' + encodeURIComponent({{ compare_mode | tojson }}) + '&date=' + encodeURIComponent({{ compare_date_value | tojson }}) + '&settle_date=' + encodeURIComponent({{ settle_date_value | tojson }});
       {% else %}
       const API_URL = '/api/recent';
@@ -3228,7 +3315,148 @@ TEMPLATE = """
         noteEl.title = f.as_of + ' 기준 · ' + (f.basis_label || '') + '으로 비교한 예상이에요. 실제 마감 매출과 다를 수 있어요.';
       }
 
-      function updateInflowStats(data, compareLabel) {
+      // ----- 유입경로 흐름(막대) -----
+      const IF_TOP_COUNT = 5;   // 처음 보이는 경로 수(건수 많은 순). 나머지는 '펼치기'
+      const IF_LEVEL_TEXT = { high: '건당 금액 평균보다 높음', same: '건당 금액 평균과 비슷', low: '건당 금액 평균보다 낮음' };
+
+      function ifEl(tag, cls, text) {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text !== undefined && text !== null) e.textContent = text;
+        return e;
+      }
+
+      // 비교일 같은 시각 대비 건수 변화 칩 (색만으로 구분하지 않고 ▲▼·글자도 함께)
+      function ifTrendChip(trend, pct, emptyText) {
+        if (!trend) return emptyText ? ifEl('span', 'if-chip none', emptyText) : null;
+        const chip = ifEl('span', 'if-chip ' + trend);
+        if (trend === 'up' || trend === 'down') {
+          const n = Math.round(Math.abs(pct));
+          chip.textContent = (trend === 'up' ? '▲ ' : '▼ ') + (n > 999 ? '999%+' : n + '%');
+        } else if (trend === 'flat') {
+          chip.textContent = '비슷';
+        } else {
+          chip.textContent = '새로 생김';
+        }
+        return chip;
+      }
+
+      function ifRow(it, idx, scaleMax) {
+        const li = ifEl('li', 'if-row');
+        li.appendChild(ifEl('span', 'if-name', it.other ? '기타 (' + it.n_routes + '개 경로)' : it.name));
+        const nums = ifEl('span', 'if-nums');
+        nums.appendChild(ifEl('span', 'if-count', it.orders.toLocaleString() + '건'));
+        const chip = ifTrendChip(it.trend, it.orders_pct, '5건 미만');
+        if (chip) {
+          chip.title = COMPARE_PHRASE + ' 같은 시각 ' + it.cmp_orders.toLocaleString() + '건과 비교';
+          nums.appendChild(chip);
+        }
+        li.appendChild(nums);
+        const track = ifEl('span', 'if-track');
+        track.setAttribute('aria-hidden', 'true');
+        const bar = ifEl('span', 'if-bar r' + Math.min(idx + 1, 3));
+        bar.style.width = Math.min(100, Math.max(2, it.orders / scaleMax * 100)) + '%';
+        track.appendChild(bar);
+        if (it.cmp_orders > 0) {
+          const tick = ifEl('span', 'if-tick');
+          tick.style.left = Math.min(100, it.cmp_orders / scaleMax * 100) + '%';
+          track.appendChild(tick);
+        }
+        li.appendChild(track);
+        const sub = ifEl('span', 'if-sub');
+        if (it.avg_level && IF_LEVEL_TEXT[it.avg_level]) {
+          const lv = ifEl('span', 'if-level ' + it.avg_level);
+          const mark = ifEl('i', 'lv-mark');
+          mark.setAttribute('aria-hidden', 'true');
+          lv.appendChild(mark);
+          lv.appendChild(document.createTextNode(IF_LEVEL_TEXT[it.avg_level]));
+          sub.appendChild(lv);
+        }
+        sub.appendChild(ifEl('span', 'if-cmp', COMPARE_PHRASE + ' 같은 시각 ' + it.cmp_orders.toLocaleString() + '건'));
+        li.appendChild(sub);
+        return li;
+      }
+
+      function renderInflowFlow(data) {
+        const box = document.getElementById('inflowFlow');
+        if (!box) return;
+        const sum = document.getElementById('ifSummary');
+        const tot = document.getElementById('ifTotal');
+        const share = document.getElementById('ifShare');
+        const list = document.getElementById('ifList');
+        const rest = document.getElementById('ifRest');
+        const more = document.getElementById('ifMore');
+        [sum, tot, share, list, rest].forEach((n) => { n.textContent = ''; });
+        const lg = document.getElementById('ifLegendCmp');
+        if (lg) lg.textContent = COMPARE_PHRASE + ' 같은 시각 건수';
+        if (!data) {
+          box.dataset.state = 'error';
+          sum.textContent = '계산하지 못했어요 (다른 화면은 정상이에요)';
+          return;
+        }
+        const flow = data.flow;
+        const total = flow ? flow.total_orders : data.total.orders;
+        const items = flow ? flow.items : [];
+        if (!total || !items.length) {
+          box.dataset.state = 'empty';
+          sum.textContent = total ? '경로별 흐름을 계산하지 못했어요' : '아직 결제가 없어요';
+          return;
+        }
+        box.dataset.state = 'ok';
+
+        // 한 줄 요약: 가장 많은 경로의 비중
+        const first = items[0];
+        sum.appendChild(document.createTextNode('주문의 ' + Math.round(first.share_pct) + '%가 '));
+        sum.appendChild(ifEl('strong', null, first.other ? '기타 경로' : first.name));
+        sum.appendChild(document.createTextNode('에서 들어왔어요'));
+
+        // 전체 건수 + 비교일 같은 시각 대비
+        tot.appendChild(ifEl('span', null, '전체 ' + total.toLocaleString() + '건'));
+        const tChip = ifTrendChip(data.total.trend, data.total.orders_pct, null);
+        if (tChip) tot.appendChild(tChip);
+        if (flow && flow.cmp_total_orders !== null && flow.cmp_total_orders !== undefined) {
+          tot.appendChild(ifEl('span', null, COMPARE_PHRASE + ' 같은 시각 ' + flow.cmp_total_orders.toLocaleString() + '건'));
+        }
+
+        // 점유 막대: 1위 / 2위 / 나머지
+        const o1 = items[0].orders;
+        const o2 = items.length > 1 ? items[1].orders : 0;
+        const segs = [[o1, 'r1'], [o2, 'r2'], [Math.max(total - o1 - o2, 0), 'r3']];
+        segs.forEach((sg) => {
+          if (sg[0] <= 0) return;
+          const seg = ifEl('span', 'if-seg ' + sg[1]);
+          seg.style.flexGrow = String(sg[0]);
+          share.appendChild(seg);
+        });
+
+        // 막대 길이 기준: 오늘·비교일 건수 중 가장 큰 값
+        let scaleMax = 1;
+        items.forEach((it) => { scaleMax = Math.max(scaleMax, it.orders, it.cmp_orders || 0); });
+        items.slice(0, IF_TOP_COUNT).forEach((it, i) => list.appendChild(ifRow(it, i, scaleMax)));
+        const others = items.slice(IF_TOP_COUNT);
+        if (!others.length) {
+          rest.hidden = true;
+          more.hidden = true;
+        } else {
+          others.forEach((it, i) => rest.appendChild(ifRow(it, IF_TOP_COUNT + i, scaleMax)));
+          let nRoutes = 0, nOrders = 0;
+          others.forEach((it) => { nRoutes += it.other ? it.n_routes : 1; nOrders += it.orders; });
+          more.hidden = false;
+          more.dataset.closedLabel = '나머지 ' + nRoutes + '개 경로(' + nOrders.toLocaleString() + '건) 펼치기';
+          more.textContent = rest.hidden ? more.dataset.closedLabel : '접기';
+          more.setAttribute('aria-expanded', rest.hidden ? 'false' : 'true');
+          if (!more.dataset.bound) {
+            more.dataset.bound = '1';
+            more.addEventListener('click', () => {
+              rest.hidden = !rest.hidden;
+              more.textContent = rest.hidden ? more.dataset.closedLabel : '접기';
+              more.setAttribute('aria-expanded', rest.hidden ? 'false' : 'true');
+            });
+          }
+        }
+      }
+
+      function renderInflowTable(data, compareLabel) {
         const body = document.getElementById('inflowStatsBody');
         if (!body) return;
         body.textContent = '';
@@ -3282,6 +3510,11 @@ TEMPLATE = """
           body.appendChild(tr);
         }
         data.rows.forEach((r) => addRow(r, false));
+      }
+
+      function updateInflowStats(data, compareLabel) {
+        renderInflowFlow(data);
+        renderInflowTable(data, compareLabel);
       }
 
       // ===== 새 주문 알림 (최근 30분 화면) =====
@@ -6338,6 +6571,10 @@ FORECAST_MIN_SHARE = 0.20   # 평소 이 시각까지 하루 매출의 20%가 �
 PACE_MIN_BASE_COUNT = 3     # 평소 30분 건수가 이만큼 안 되는 시간대는 속도 판단을 하지 않음 (표본이 너무 작음)
 PACE_OVERDISPERSION = 0.25  # 같은 시간대 건수가 주마다 달라지는 폭(25%)을 판단에 반영
 INFLOW_MIN_ORDERS_FOR_DELTA = 5   # 유입경로별 건당 금액 증감률은 주문이 이 건수 이상일 때만 표시
+INFLOW_FLOW_MAX_ITEMS = 20        # 흐름 막대 화면에 담는 경로 수(건수 많은 순). 이보다 많으면 나머지는 '기타'로 합침
+INFLOW_FLAT_PCT = 10.0            # 비교일 같은 시각 대비 건수 변화가 이 % 미만이면 '비슷'
+INFLOW_FLAT_ABS = 3               # 건수 차이가 이 건수 미만이어도 '비슷'(작은 건수의 출렁임을 크게 보이지 않게)
+INFLOW_LEVEL_PCT = 10.0           # 경로 건당 금액이 전체 평균보다 이 % 이상 높으면 '높음', 이 % 이상 낮으면 '낮음'
 
 
 def _median(values):
@@ -6803,11 +7040,14 @@ def get_hot_models(now, sync_age_min):
     return result
 
 
-def get_inflow_order_stats(start_iso, end_iso, compare_start_iso, compare_end_iso, limit=10):
+def get_inflow_order_stats(start_iso, end_iso, compare_start_iso, compare_end_iso, limit=10, compare_same_end_iso=None):
     """[오늘 화면] 유입경로별 주문 건수·매출·건당 금액 (+ 비교일의 건당 금액).
     경로 이름은 유입경로 차트와 같은 기준(COALESCE(inflow_path, '(알 수 없음)'))입니다.
     건수는 평균 객단가와 같은 방식(order_id 중복 제거)이고, 비교일은 하루 전체의 '건당 금액'만 비교합니다
-    (건수·매출은 하루가 다 지난 날과 진행 중인 오늘을 직접 비교할 수 없어서)."""
+    (건수·매출은 하루가 다 지난 날과 진행 중인 오늘을 직접 비교할 수 없어서).
+
+    compare_same_end_iso 를 주면(비교일의 '오늘과 같은 시각'까지) 흐름 막대 화면용 'flow' 도 함께 돌려줍니다:
+    경로별 비교일 같은 시각까지의 건수(눈금), 건수 증감(up/down/flat/new/None), 오늘 전체 평균 건당 금액 대비 단계(high/same/low/None)."""
     group_expr = "COALESCE(inflow_path, '(알 수 없음)')"
     sql = f"""
         SELECT {group_expr} AS grp, COUNT(DISTINCT order_id), COALESCE(SUM({ADJUSTED_AMOUNT_SQL}), 0) AS revenue
@@ -6829,6 +7069,13 @@ def get_inflow_order_stats(start_iso, end_iso, compare_start_iso, compare_end_is
         total_orders, total_revenue = cur.fetchone()
         cur.execute(total_sql, (compare_start_iso, compare_end_iso))
         c_total_orders, c_total_revenue = cur.fetchone()
+        same_map, same_total_orders = None, None
+        if compare_same_end_iso:
+            # 비교일의 같은 시각까지(예: 어제 00:00~20:00)의 경로별 건수 — 오늘의 건수와 공정하게 맞대어 보기 위한 값
+            cur.execute(sql, (compare_start_iso, compare_same_end_iso))
+            same_map = {name: orders for name, orders, _ in cur.fetchall()}
+            cur.execute(total_sql, (compare_start_iso, compare_same_end_iso))
+            same_total_orders = cur.fetchone()[0]
     finally:
         conn.close()
 
@@ -6862,7 +7109,61 @@ def get_inflow_order_stats(start_iso, end_iso, compare_start_iso, compare_end_is
     t_avg, c_avg = avg(total_orders, total_revenue), avg(c_total_orders, c_total_revenue)
     total = {"name": "전체", "orders": total_orders, "revenue": total_revenue, "avg": t_avg,
              "compare_avg": c_avg, "avg_pct": pct(t_avg, c_avg, total_orders)}
-    return {"total": total, "rows": rows}
+    result = {"total": total, "rows": rows}
+    if same_map is not None:
+        result["flow"] = _inflow_flow(today_rows, same_map, total_orders, same_total_orders, t_avg)
+        total["cmp_orders"] = same_total_orders
+        total["orders_pct"], total["trend"] = _inflow_trend(total_orders, same_total_orders)
+    return result
+
+
+def _inflow_trend(orders, cmp_orders):
+    """비교일 같은 시각 대비 건수 변화 -> (증감률 %, 'up'|'down'|'flat'|'new'|None).
+    양쪽 모두 5건 미만이면 None(너무 작아서 판단하지 않음), 비교일엔 없었는데 새로 생겼으면 'new',
+    변화가 10% 미만이거나 3건 미만이면 'flat'."""
+    orders, cmp_orders = int(orders or 0), int(cmp_orders or 0)
+    if max(orders, cmp_orders) < INFLOW_MIN_ORDERS_FOR_DELTA:
+        return None, None
+    if cmp_orders == 0:
+        return None, "new"
+    diff = orders - cmp_orders
+    pct = round(diff / cmp_orders * 100, 1)
+    if abs(pct) < INFLOW_FLAT_PCT or abs(diff) < INFLOW_FLAT_ABS:
+        return pct, "flat"
+    return pct, ("up" if diff > 0 else "down")
+
+
+def _inflow_level(avg, total_avg, orders):
+    """경로 건당 금액이 오늘 전체 평균과 비교해 높음/비슷/낮음. 주문이 5건 미만이면 None."""
+    if avg is None or not total_avg or int(orders or 0) < INFLOW_MIN_ORDERS_FOR_DELTA:
+        return None
+    ratio = (avg - total_avg) / total_avg * 100
+    if ratio >= INFLOW_LEVEL_PCT:
+        return "high"
+    if ratio <= -INFLOW_LEVEL_PCT:
+        return "low"
+    return "same"
+
+
+def _inflow_flow(today_rows, same_map, total_orders, same_total_orders, total_avg):
+    """흐름 막대 화면용 목록: 건수 많은 순(같으면 매출 많은 순)으로 경로를 세우고 경로마다 비교 정보를 붙임."""
+    ordered = sorted(today_rows, key=lambda r: (-r[1], -r[2], r[0]))
+    shown, extra = ordered[:INFLOW_FLOW_MAX_ITEMS], ordered[INFLOW_FLOW_MAX_ITEMS:]
+
+    def item(name, orders, revenue, cmp_orders, is_other=False, n_routes=1):
+        a = int(round(revenue / orders)) if orders else None
+        pct, trend = _inflow_trend(orders, cmp_orders)
+        share = round(min(orders / total_orders * 100, 100.0), 1) if total_orders else 0.0
+        return {"name": name, "orders": orders, "share_pct": share, "cmp_orders": cmp_orders,
+                "orders_pct": pct, "trend": trend, "avg": a, "avg_level": _inflow_level(a, total_avg, orders),
+                "other": bool(is_other), "n_routes": n_routes}
+
+    items = [item(name, orders, revenue, same_map.get(name, 0)) for name, orders, revenue in shown]
+    if extra:
+        names = {n for n, _, _ in extra}
+        items.append(item("기타", sum(o for _, o, _ in extra), sum(r for _, _, r in extra),
+                          sum(o for n, o in same_map.items() if n in names), True, len(extra)))
+    return {"total_orders": total_orders, "cmp_total_orders": same_total_orders, "items": items}
 
 
 NEW_ORDER_FEED_MINUTES = 60   # 새 주문 알림용 목록이 되돌아보는 시간(동기화가 잠깐 늦어져도 놓치지 않게 30분보다 넉넉히)
@@ -7047,8 +7348,12 @@ def get_live_snapshot(
         result["day_forecast"] = _safe_insight("마감 예상", get_day_end_forecast, now)
         today_sync_age = _safe_insight("동기화 시각", get_sync_age_minutes, now)
         result["usual_range"] = _safe_insight("평소 범위", get_usual_range, now, today_sync_age)
+        # 흐름 막대용: 비교일의 '오늘과 같은 시각'(정시)까지 — 오늘 00:00~정시와 같은 길이
+        elapsed = now.replace(minute=0, second=0, microsecond=0) - now.replace(hour=0, minute=0, second=0, microsecond=0)
+        compare_same_end_str = (compare_day_start + elapsed).strftime(FMT)
         result["inflow_stats"] = _safe_insight(
-            "유입경로 건수", get_inflow_order_stats, start_iso, end_iso, compare_start_str, compare_end_str
+            "유입경로 건수", get_inflow_order_stats, start_iso, end_iso, compare_start_str, compare_end_str,
+            10, compare_same_end_str
         )
 
     elif period == "recent":
