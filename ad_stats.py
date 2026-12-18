@@ -7,17 +7,16 @@
       · 오늘: 0시부터 '네이버가 공개한 시각'까지, 시간대별 + 어제 같은 시각과 비교
       · 최근 7·14·30일: 일별 + 직전 같은 기간과 비교
 
-ROAS 계산 (네이버 광고관리 화면의 ROAS 와 다릅니다)
-    ROAS = 광고 유입 결제금액 ÷ 광고비 × 100
-    - 광고 유입 결제금액: 주문의 유입경로(inflow_path)가 '광고>…'(쇼핑검색광고·검색광고)인 주문,
-      그리고 '네이버플러스스토어검색>광고' 주문의 결제금액. 결제일시 기준이고 대시보드의 '총매출'과 같은 금액입니다.
-      (디스플레이 광고 '네이버광고(DA)'는 광고비를 수집하지 않으므로 제외)
-    - 네이버 쪽 광고 숫자는 1~2시간 늦게 공개됩니다. 하지만 주문은 실시간이므로 오늘은
-        · '광고 유입 결제 매출' 카드 = 오늘 0시 ~ 지금
-        · ROAS = 위 카드의 결제금액(0시 ~ 지금) ÷ 네이버가 마지막으로 공개한 광고비
-      로 계산합니다. 매출 카드와 ROAS 가 항상 같은 결제금액을 쓰므로 '매출은 있는데 ROAS 0%' 같은 모순이 생기지 않습니다.
-      대신 공개 시각(예: 14:41) 이후에 쓴 광고비는 아직 빠져 있어 ROAS 가 실제보다 조금 높게 보일 수 있고,
-      다음 공개 때 바로잡힙니다. 카드 아래 작은 글씨에 두 기준 시각이 적혀 있습니다.
+매출·ROAS 기준 (구매완료 전환매출 = 네이버 광고관리 화면의 '구매완료 전환매출액')
+    구매완료 전환매출 : 네이버 검색광고 API 가 주는 purchaseConvAmt (수집기가 받아 둔 값)
+    구매완료 ROAS     : 구매완료 전환매출 ÷ 광고비 × 100  (둘 다 '같은 기준시각'에 네이버가 집계한 값으로만 계산)
+    - 네이버는 구매완료 전환을 노출·클릭·광고비보다 2~3시간 늦게 반영합니다. 그래서 하루 중에는 ROAS 가 낮게 보이다가
+      시간이 지나며 올라갈 수 있고, 어제·그제 숫자도 조금씩 늘 수 있습니다. (수집기가 최근 3일은 매일 다시 받아 바로잡습니다)
+    - 대시보드의 주문(유입경로가 '광고>…'·'네이버플러스스토어검색>광고')으로 센 광고 유입 결제금액은 '주문 기준(참고)'으로
+      카드 아래 작은 글씨·표에 함께 보여 줍니다. 네이버 집계와 다를 수 있습니다.
+    - 구매완료 전환 숫자를 아직 받지 못한 경우(수집기가 예전 버전이거나 네이버가 거절한 경우)에는 예전처럼 주문 기준으로
+      계산해 보여 주고, 화면 위쪽 안내 줄에 이유를 적습니다.
+        · 주문 기준 ROAS = 광고 유입 결제금액(0시~지금) ÷ 네이버가 마지막으로 공개한 광고비 (공개 이후 쓴 광고비는 빠져 있어 조금 높게 보일 수 있음)
 
 데이터 출처 (모두 '읽기만' 합니다)
     - 광고 숫자: 수집기(ad_collector.py)가 쌓은 ad_data.db  (C:\\ProgramData\\HogudaAd)
@@ -177,6 +176,48 @@ def ad_first_day(ad):
         if r and r[0] and (best is None or r[0] < best):
             best = r[0]
     return best
+
+
+def ad_conv_snapshot(ad, day_s):
+    """그날 가장 최근에 받은 '구매완료 전환' 누적과, 같은 기준시각에 네이버가 공개한 노출·클릭·광고비. 없으면 None.
+    (전환과 광고비를 같은 기준시각끼리만 짝지어 ROAS 를 계산하기 위함)"""
+    try:
+        r = ad.execute("SELECT c.comp_tm, s.cycle_base, c.conv_cnt, c.conv_amt, s.imp, s.clk, s.cost "
+                       "FROM conv_snapshots c JOIN snapshots s ON s.stat_date=c.stat_date AND s.comp_tm=c.comp_tm "
+                       "WHERE c.stat_date=? ORDER BY c.comp_tm DESC LIMIT 1", (day_s,)).fetchone()
+    except sqlite3.Error:                                   # 예전 수집기가 만든 파일에는 전환 표가 아직 없음
+        return None
+    if not r:
+        return None
+    return {"comp_tm": r[0], "cycle_base": r[1], "cnt": _num(r[2]), "amt": _num(r[3]), "imp": _num(r[4]), "clk": _num(r[5]), "cost": _num(r[6])}
+
+
+def ad_conv_hourly(ad, day_s):
+    """{시: (구매 건수, 전환매출)}  (캠페인 합계. 전환이 없던 시간은 들어 있지 않음)"""
+    out = {}
+    try:
+        for h, c, a in ad.execute("SELECT hour, SUM(conv_cnt), SUM(conv_amt) FROM conv_hourly WHERE stat_date=? GROUP BY hour", (day_s,)):
+            out[int(h)] = (_num(c), _num(a))
+    except sqlite3.Error:
+        return {}
+    return out
+
+
+def ad_conv_daily(ad, start_s, end_s):
+    """{날짜: (구매 건수, 전환매출)}. 모든 캠페인을 받아 둔 날(conv_cover)만 들어 있고, 전환이 없던 날은 (0, 0)."""
+    try:
+        cover = {r[0] for r in ad.execute("SELECT stat_date FROM conv_cover WHERE stat_date BETWEEN ? AND ?", (start_s, end_s))}
+        sums = {d: (c, a) for d, c, a in ad.execute("SELECT stat_date, SUM(conv_cnt), SUM(conv_amt) FROM conv_daily "
+                                                    "WHERE stat_date BETWEEN ? AND ? GROUP BY stat_date", (start_s, end_s))}
+    except sqlite3.Error:
+        return {}
+    return {d: (_num(sums.get(d, (0, 0))[0]), _num(sums.get(d, (0, 0))[1])) for d in cover}
+
+
+def conv_through_hour(cs, today):
+    """전환 스냅샷이 '몇 시까지' 반영된 것인지(0~23). 오늘 기준시각이 아니면 0."""
+    cb = _parse_tm(cs.get("cycle_base")) if cs else None
+    return cb.hour if cb is not None and cb.date() == today else 0
 
 
 def through_hour_of(snap, hourly_today, today):
@@ -422,9 +463,19 @@ def build_today(now, include_plus, ad, orders):
     if thr > 0 and snap and sum(t["imp"]) != snap["imp"]:
         hourly_sum_gap = snap["imp"] - sum(t["imp"])
 
+    # ---- 구매완료 전환(네이버 집계)이 있으면 매출·ROAS 카드와 3번째 그래프를 그것으로 바꾼다
+    conv = None
+    cs = ad_conv_snapshot(ad, ts)
+    if cs is not None:
+        conv = _conv_today(cs, today, ys, ad, y_has, y, t, thr, live)
+        cards[2], cards[3] = conv.pop("cards")
+        t.update(conv.pop("today_arrays"))
+        y["cum_conv_roas"] = conv.pop("y_cum_conv_roas")
+
     comp_dt = _parse_tm(snap["comp_tm"]) if snap else None
     return {
         "view": "today", "date": ts, "through_hour": thr,
+        "basis": "conv" if conv else "orders", "conv": conv,
         "comp_label": comp_dt.strftime("%H:%M") if comp_dt else None,
         "window_label": ("오늘 0~%d시" % thr) if thr > 0 else "오늘",
         "compare_label": ("어제 같은 시각(0~%d시)" % thr) if thr > 0 else "어제",
@@ -433,6 +484,43 @@ def build_today(now, include_plus, ad, orders):
         "hourly_sum_gap": hourly_sum_gap,
         "live_label": W["live_label"], "cost_label": W["cost_label"],
     }
+
+
+def _conv_today(cs, today, ys, ad, y_has, y, t, thr, live):
+    """오늘 구매완료 전환 카드 2장(매출·ROAS), 3번째 그래프용 배열, 어제 비교선.
+    전환매출과 광고비는 같은 기준시각(cs 안의 값)끼리만 나눈다. 어제 비교는 어제의 시간대별 전환이 있을 때만."""
+    comp_dt = _parse_tm(cs["comp_tm"])
+    asof = comp_dt.strftime("%H:%M") if comp_dt else None
+    cthr = conv_through_hour(cs, today)
+    conv_h, conv_h_y = ad_conv_hourly(ad, today.isoformat()), ad_conv_hourly(ad, ys)
+    p_conv = sum(a for h, (_c, a) in conv_h_y.items() if h < cthr) if (conv_h_y and cthr > 0) else None
+    p_cost = sum(y["cost"][:cthr]) if (y_has and y.get("cost") and cthr > 0) else None
+    roas = roas_of(cs["amt"], cs["cost"])
+    p_roas = roas_of(p_conv, p_cost) if (p_conv is not None and p_cost) else None
+    ord_txt = "주문 기준 %s원(%s건)" % (fmt_int(live["ad"]), fmt_int(live["ad_cnt"]))
+    cards = (
+        {"key": "rev", "label": "구매완료 전환매출", "value": cs["amt"], "unit": "won",
+         "delta": make_delta(cs["amt"], p_conv) if p_conv is not None else None,
+         "sub": "구매 %s건 · %s%s · %s" % (fmt_int(cs["cnt"]), asof or "-", " 집계", ord_txt)},
+        {"key": "roas", "label": "구매완료 ROAS", "value": roas, "unit": "pct",
+         "delta": make_delta(roas, p_roas, "pp") if p_roas is not None else None,
+         "sub": "구매완료 전환매출 ÷ 광고비 · %s 집계" % (asof or "-")},
+    )
+    # 3번째 그래프: 시간대별 전환매출 막대 + 누적 ROAS. 시간대별 합이 오늘 누적과 같을 때만 믿고 그린다(수집이 중간에 끊겼으면 주문 기준으로 대신 그림)
+    chart = sum(a for _c, a in conv_h.values()) == cs["amt"]
+    arrays, y_line = {}, None
+    if chart:
+        n = max(thr, (max(conv_h) + 1) if conv_h else 0)
+        rev = [conv_h.get(h, (0, 0))[1] for h in range(n)]
+        cum = _cum(rev)
+        arrays = {"conv_rev": rev, "cum_conv_rev": cum,
+                  "cum_conv_roas": [roas_of(cum[h], t["cum_cost"][h]) if h < thr else None for h in range(n)]}
+        if conv_h_y and y_has and y.get("cum_cost") is not None:
+            ycum = _cum([conv_h_y.get(h, (0, 0))[1] for h in range(24)])
+            y_line = _roas_series(ycum, y["cum_cost"])
+    return {"comp_label": asof, "through_hour": cthr, "cnt": cs["cnt"], "amt": cs["amt"], "chart": chart,
+            "ord_rev": live["ad"], "ord_cnt": live["ad_cnt"],
+            "cards": cards, "today_arrays": arrays, "y_cum_conv_roas": y_line}
 
 
 def _cards(imp, clk, cost, ad_rev, ad_cnt, store_rev, roas, roas_net, p_imp, p_cost, p_rev, p_roas, rev_asof=None, cost_asof=None):
@@ -474,15 +562,36 @@ def _fill_row(row, ad_vals, o):
     return row
 
 
+def _apply_conv(row, cv):
+    """주문 기준으로 채운 행을 구매완료 전환 기준으로 바꾼다. 주문 기준 값은 ord_* 로 옮겨 두고, 전환을 못 받은 날은 비운다('-')."""
+    row["ord_rev"], row["ord_cnt"], row["ord_roas"] = row["ad_rev"], row["ad_cnt"], row["roas"]
+    row["roas_net"] = None
+    if cv is None:
+        row["ad_rev"] = row["ad_cnt"] = row["roas"] = None
+        return row
+    row["ad_cnt"], row["ad_rev"] = cv
+    row["roas"] = roas_of(row["ad_rev"], row["cost"]) if row["cost"] is not None else None
+    return row
+
+
 def totals_of(rows):
-    """광고 숫자가 있는 날만 합산. (광고 숫자가 없는 날의 결제금액을 섞으면 ROAS 가 부풀기 때문)"""
+    """광고 숫자가 있는 날만 합산. (광고 숫자가 없는 날의 결제금액을 섞으면 ROAS 가 부풀기 때문)
+    매출·ROAS 는 '매출까지 있는 날'(rev_days)만 쓴다. 구매완료 전환을 못 받은 날(ad_rev 가 None)은 매출·광고비 모두 뺀다."""
     cov = [r for r in rows if r["imp"] is not None]
-    t = {"days": len(cov), "imp": 0, "clk": 0, "cost": 0, "store_rev": 0, "ad_rev": 0, "ad_cnt": 0, "ad_net": 0}
+    t = {"days": len(cov), "imp": 0, "clk": 0, "cost": 0, "store_rev": 0, "ad_rev": 0, "ad_cnt": 0, "ad_net": 0,
+         "rev_days": 0, "rev_cost": 0, "ord_rev": 0}
     for r in cov:
-        for k in ("imp", "clk", "cost", "store_rev", "ad_rev", "ad_cnt", "ad_net"):
+        for k in ("imp", "clk", "cost", "store_rev"):
             t[k] += r[k]
-    t["roas"] = roas_of(t["ad_rev"], t["cost"])
-    t["roas_net"] = roas_of(t["ad_net"], t["cost"])
+        if r["ad_rev"] is None:
+            continue
+        t["rev_days"] += 1
+        t["rev_cost"] += r["cost"]
+        t["ord_rev"] += r.get("ord_rev", r["ad_rev"]) or 0
+        for k in ("ad_rev", "ad_cnt", "ad_net"):
+            t[k] += r[k]
+    t["roas"] = roas_of(t["ad_rev"], t["rev_cost"])
+    t["roas_net"] = roas_of(t["ad_net"], t["rev_cost"])
     return t
 
 
@@ -496,13 +605,16 @@ def build_days(now, n, include_plus, ad, orders):
     first = ad_first_day(ad)
     daily = ad_daily(ad, start.isoformat(), end.isoformat())
     o_days = orders_group(orders, day_start_iso(start), day_start_iso(today), DATE_EXPR, include_plus)
+    conv_daily = ad_conv_daily(ad, start.isoformat(), end.isoformat())
+    conv_mode = any(d.isoformat() in conv_daily for d in cur_days)    # 구매완료 전환을 받아 둔 날이 하나라도 있으면 그 기준으로
 
     def row_for(d):
         s = d.isoformat()
         vals = daily.get(s)
         if vals is None and first is not None and s >= first:
             vals = (0, 0, 0)                               # 수집이 시작된 뒤인데 행이 없으면 광고 활동이 없던 날
-        return _fill_row(_blank_row(s), vals, o_days.get(s))
+        row = _fill_row(_blank_row(s), vals, o_days.get(s))
+        return _apply_conv(row, conv_daily.get(s)) if conv_mode else row
 
     cur_rows = [row_for(d) for d in cur_days]
     prev_rows = [row_for(d) for d in prev_days]
@@ -517,6 +629,13 @@ def build_days(now, n, include_plus, ad, orders):
         W = today_windows(orders, now, snap, thr, include_plus)
         vals = (snap["imp"], snap["clk"], snap["cost"]) if snap else None
         _fill_row(today_row, vals, W["live"])                 # 결제 매출·ROAS 모두 '오늘' 화면 카드와 같이: 결제는 지금까지, 광고비는 마지막 공개값
+    if conv_mode:
+        _apply_conv(today_row, None)
+        cs = ad_conv_snapshot(ad, ts)
+        if cs is not None:                                     # 오늘 행은 전환과 같은 기준시각의 노출·광고비로 맞춘다
+            today_row["imp"], today_row["clk"], today_row["cost"] = cs["imp"], cs["clk"], cs["cost"]
+            today_row["ad_cnt"], today_row["ad_rev"] = cs["cnt"], cs["amt"]
+            today_row["roas"] = roas_of(cs["amt"], cs["cost"])
 
     cur, prev = totals_of(cur_rows), totals_of(prev_rows)
     comparable = cur["days"] > 0 and cur["days"] == prev["days"]
@@ -533,10 +652,20 @@ def build_days(now, n, include_plus, ad, orders):
     if cur["days"]:
         cards[0]["sub"] = "일평균 %s · 클릭 %s회" % (fmt_int(round(cur["imp"] / cur["days"])), fmt_int(cur["clk"]))
         cards[1]["sub"] = "일평균 %s원" % fmt_int(round(cur["cost"] / cur["days"]))
+    if conv_mode:
+        rd = cur["rev_days"]
+        same = rd > 0 and rd == prev["rev_days"]                   # 매출은 전환을 받아 둔 날 수가 같을 때만 직전 기간과 비교
+        part = (" · %d일 집계" % rd) if rd < n else ""
+        cards[2] = {"key": "rev", "label": "구매완료 전환매출", "value": cur["ad_rev"] if rd else None, "unit": "won",
+                    "delta": make_delta(cur["ad_rev"], prev["ad_rev"]) if same else None,
+                    "sub": ("구매 %s건 · 일평균 %s원" % (fmt_int(cur["ad_cnt"]), fmt_int(round(cur["ad_rev"] / rd))) + part) if rd else None}
+        cards[3] = {"key": "roas", "label": "구매완료 ROAS", "value": cur["roas"] if rd else None, "unit": "pct",
+                    "delta": make_delta(cur["roas"], prev["roas"], "pp") if same else None,
+                    "sub": ("구매완료 전환매출 ÷ 광고비" + part) if rd else None}
 
     pstart, pend = day_start_iso(cur_days[0]), day_start_iso(today)
     return {
-        "view": "days", "days": n, "date": ts,
+        "view": "days", "days": n, "date": ts, "basis": "conv" if conv_mode else "orders", "rev_days": cur["rev_days"],
         "window_label": "최근 %d일 (%s ~ %s)" % (n, cur_days[0].strftime("%m/%d"), cur_days[-1].strftime("%m/%d")),
         "compare_label": "직전 %d일" % n,
         "covered_days": cur["days"], "compare_days": prev["days"],
@@ -576,6 +705,7 @@ def compute_payload(rng, include_plus, get_connection, now=None):
             payload["collector"] = collector_info(now, None, status, "읽는 중 오류 " + type(e).__name__)
             payload["view"] = "none"
             return payload
+        payload["conv_note"] = conv_note(status, payload, rng)
         thr = payload.get("through_hour")
         if rng == "today" and payload["collector"]["level"] == "ok":
             if thr == 0 and now.hour >= LAG_WARN_HOURS:
@@ -588,6 +718,23 @@ def compute_payload(rng, include_plus, get_connection, now=None):
             ad.close()
         if orders is not None:
             orders.close()
+
+
+def conv_note(status, payload, rng):
+    """구매완료 전환매출을 못 쓰고 주문 기준으로 보여 주는 경우, 이유를 사람이 읽을 문장으로. (쓰고 있으면 None)"""
+    if payload.get("view") not in ("today", "days") or payload.get("basis") == "conv":
+        return None
+    hourly = status.get("hourly") if isinstance(status.get("hourly"), dict) else {}
+    cv = hourly.get("conv") if isinstance(hourly.get("conv"), dict) else None
+    head = "구매완료 전환매출(네이버 집계)을 아직 쓰지 못해 주문 기준으로 보여 드립니다. "
+    if cv is None:
+        return head + "수집기를 새 버전으로 갱신하면 다음 정시 45분 수집부터 네이버의 구매완료 전환매출을 받아 옵니다."
+    if cv.get("ok") is False:
+        why = next((str(e) for e in (hourly.get("errors") or []) if str(e).startswith("구매완료") or "전환" in str(e)), "")
+        return head + "마지막 수집에서 받지 못했습니다." + ((" (" + why[:120] + ")") if why else "")
+    if rng != "today":
+        return head + "지난 날짜의 구매완료 전환매출을 수집 중입니다. 수집기가 매시 45분마다 채우며, 채워지는 대로 이 화면이 바뀝니다."
+    return head + "오늘 숫자가 아직 저장되지 않았습니다. 다음 수집을 기다려 주세요."
 
 
 def cached_payload(rng, include_plus, get_connection):
@@ -677,6 +824,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
     transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1), color 160ms cubic-bezier(0.23, 1, 0.32, 1), transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   .seg a.active { background: #3b4ecb; color: #fff; font-weight: 700; }
+  .opt-toggle[hidden] { display: none; }
   .opt-toggle { margin-left: auto; font-size: 12px; font-family: inherit; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
   .opt-toggle .box { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--text-faint); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1; color: #fff; }
   .opt-toggle[aria-pressed="true"] .box { background: #3b4ecb; border-color: #3b4ecb; }
@@ -786,13 +934,14 @@ PAGE_HTML = r"""<!DOCTYPE html>
       <a href="?range=14" data-range="14">최근 14일</a>
       <a href="?range=30" data-range="30">최근 30일</a>
     </nav>
-    <button type="button" class="opt-toggle" id="plusToggle" aria-pressed="true" title="네이버 플러스스토어 앱 검색결과의 광고 유입 주문을 ROAS 에 넣을지 선택">
+    <button type="button" class="opt-toggle" id="plusToggle" aria-pressed="true" title="네이버 플러스스토어 앱 검색결과의 광고 유입 주문을 '주문 기준' 계산에 넣을지 선택 (네이버 구매완료 전환매출에는 영향 없음)">
       <span class="box" aria-hidden="true">✓</span>플러스스토어 검색광고 포함
     </button>
   </div>
 
   <div class="status-line" id="statusLine" aria-live="polite"><span class="dot"></span><span>불러오는 중…</span></div>
   <div class="banner" id="banner" role="status" hidden></div>
+  <div class="banner warn" id="convBanner" role="status" hidden></div>
 
   <div class="cards" id="cards" aria-label="핵심 숫자"></div>
 
@@ -812,10 +961,14 @@ PAGE_HTML = r"""<!DOCTYPE html>
   <details class="about" id="about">
     <summary>숫자는 이렇게 계산했습니다</summary>
     <ul>
-      <li><b>ROAS</b> = 광고 유입 결제금액 ÷ 광고비 × 100. 결제완료 주문(결제일시 기준, 대시보드의 '총매출'과 같은 금액)만 쓰며, 네이버 광고관리 화면의 ROAS(전환매출 기준)와 다를 수 있습니다.</li>
-      <li><b>광고 유입</b>: 주문의 유입경로가 '광고&gt;…'(쇼핑검색광고·검색광고)이거나 '네이버플러스스토어검색&gt;광고'인 주문. 아래 표에서 어떤 경로가 반영됐는지 확인할 수 있습니다. 디스플레이 광고(DA)는 광고비를 모으지 않아 제외했습니다.</li>
-      <li><b>시각 기준</b>: 네이버는 광고 숫자를 1~2시간 늦게 공개하지만 주문은 실시간입니다. 그래서 '오늘'의 광고 유입 결제 매출과 ROAS의 결제금액은 모두 지금까지의 결제이고, 노출수·광고비는 네이버가 마지막으로 공개한 값입니다. 공개 이후에 쓴 광고비는 아직 빠져 있어 ROAS가 실제보다 조금 높게 보일 수 있으며 다음 공개 때 바로잡힙니다. (카드 아래 작은 글씨에 기준 시각이 적혀 있습니다.)</li>
-      <li><b>취소·반품 제외</b> 값은 현재 취소·반품 처리된 주문을 뺀 참고용입니다. 취소는 나중에 생기므로 최근 날짜일수록 시간이 지나며 조금 내려갈 수 있습니다.</li>
+      <li data-b="conv"><b>구매완료 전환매출</b>: 네이버 검색광고가 집계한 '구매완료 전환매출액'입니다. 네이버 광고관리 화면에 나오는 같은 이름의 숫자이고, 광고를 누른 뒤 구매완료로 이어진 결제금액만 들어갑니다(장바구니 같은 다른 전환은 제외). 플러스스토어 캠페인도 네이버가 집계한 그대로 들어갑니다.</li>
+      <li data-b="conv"><b>구매완료 ROAS</b> = 구매완료 전환매출 ÷ 광고비 × 100. 네이버가 같은 시각에 집계한 두 숫자로만 계산하므로 네이버 광고관리 화면과 같은 방식입니다.</li>
+      <li data-b="conv"><b>시각 기준</b>: 네이버는 구매완료 전환을 노출·클릭·광고비보다 2~3시간 더 늦게 반영합니다. 그래서 하루 중에는 ROAS가 낮게 보이다가 시간이 지나며 올라갈 수 있고, 어제·그제 숫자도 며칠에 걸쳐 조금씩 늘 수 있습니다(수집기가 최근 3일은 매일 다시 받아 바로잡습니다). 카드 아래 작은 글씨에 집계 시각이 적혀 있습니다.</li>
+      <li data-b="conv"><b>주문 기준(참고)</b>: 대시보드 주문에서 유입경로가 광고인 결제금액입니다. 결제일시로 세는 실시간 값이라 네이버 집계와 다를 수 있습니다. 아래 표는 주문 기준 계산에 어떤 경로가 반영됐는지입니다.</li>
+      <li data-b="orders"><b>ROAS</b> = 광고 유입 결제금액 ÷ 광고비 × 100. 결제완료 주문(결제일시 기준, 대시보드의 '총매출'과 같은 금액)만 쓰며, 네이버 광고관리 화면의 ROAS(전환매출 기준)와 다를 수 있습니다. 구매완료 전환매출을 받기 시작하면 그 값으로 바뀝니다.</li>
+      <li data-b="orders"><b>광고 유입</b>: 주문의 유입경로가 '광고&gt;…'(쇼핑검색광고·검색광고)이거나 '네이버플러스스토어검색&gt;광고'인 주문. 아래 표에서 어떤 경로가 반영됐는지 확인할 수 있습니다. 디스플레이 광고(DA)는 광고비를 모으지 않아 제외했습니다.</li>
+      <li data-b="orders"><b>시각 기준</b>: 네이버는 광고 숫자를 1~2시간 늦게 공개하지만 주문은 실시간입니다. 그래서 '오늘'의 광고 유입 결제 매출과 ROAS의 결제금액은 모두 지금까지의 결제이고, 노출수·광고비는 네이버가 마지막으로 공개한 값입니다. 공개 이후에 쓴 광고비는 아직 빠져 있어 ROAS가 실제보다 조금 높게 보일 수 있으며 다음 공개 때 바로잡힙니다. (카드 아래 작은 글씨에 기준 시각이 적혀 있습니다.)</li>
+      <li data-b="orders"><b>취소·반품 제외</b> 값은 현재 취소·반품 처리된 주문을 뺀 참고용입니다. 취소는 나중에 생기므로 최근 날짜일수록 시간이 지나며 조금 내려갈 수 있습니다.</li>
       <li>광고 숫자는 광고 수집기가 매시 45분에 모아 둔 값이고, 이 화면은 읽기만 합니다. 광고 등록·수정은 하지 않습니다.</li>
     </ul>
     <div class="table-scroll" id="pathsWrap" hidden><table id="pathTable"></table></div>
@@ -908,6 +1061,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       var level = c.level || 'ok';
       var parts = [];
       if (d.view === 'today' && d.through_hour > 0) parts.push(d.through_hour + '시까지 반영 (네이버 집계 기준' + (d.comp_label ? ' ' + d.comp_label : '') + ')');
+      if (d.view === 'today' && d.basis === 'conv' && d.conv && d.conv.comp_label) parts.push('구매완료 전환 ' + d.conv.comp_label + ' 집계');
       else if (d.view === 'today') parts.push('오늘 광고 숫자 대기 중');
       else if (d.view === 'days') parts.push(d.window_label);
       else parts.push('광고 데이터 없음');
@@ -971,6 +1125,13 @@ PAGE_HTML = r"""<!DOCTYPE html>
     }
     function pad(arr, n) { var o = (arr || []).slice(); while (o.length < n) o.push(null); return o; }
     function note(id, t) { $(id).textContent = t || ''; }
+    function applyBasis(d) {
+      var conv = d.basis === 'conv';
+      Array.prototype.forEach.call(document.querySelectorAll('#about li[data-b]'), function (li) { li.hidden = li.getAttribute('data-b') !== (conv ? 'conv' : 'orders'); });
+      $('plusToggle').hidden = conv;      // 구매완료 전환매출은 네이버 집계라 플러스스토어 포함 여부와 무관
+      var cb = $('convBanner');
+      if (d.conv_note) { cb.textContent = d.conv_note; cb.hidden = false; } else { cb.hidden = true; cb.textContent = ''; }
+    }
     function label(cid, tid, nid) { $(cid).setAttribute('aria-label', $(tid).textContent + '. ' + $(nid).textContent); }
 
     // ---- 오늘
@@ -979,15 +1140,18 @@ PAGE_HTML = r"""<!DOCTYPE html>
       var labels = []; for (var h = 0; h < 24; h++) labels.push(h + '시');
       $('t1').textContent = '시간대별 광고 노출수';
       $('t2').textContent = '시간대별 광고비 소진액';
-      $('t3').textContent = '시간대별 광고 유입 결제 매출 · 누적 ROAS';
+      var cv = d.basis === 'conv', cvChart = cv && d.conv && d.conv.chart;
+      $('t3').textContent = cvChart ? '시간대별 구매완료 전환매출 · 누적 구매완료 ROAS' : (cv ? '시간대별 광고 유입 결제 매출(주문 기준) · 누적 ROAS(주문 기준)' : '시간대별 광고 유입 결제 매출 · 누적 ROAS');
       var yes = d.yesterday_has_ad;
       var ds1 = [bar('시간대별 노출수', pad(t.imp, 24), withAlpha(col.blue, 0.75), 'count'), line('오늘 누적', pad(t.cum_imp, 24), col.blue, 'count', 'y1')];
       var ds2 = [bar('시간대별 광고비', pad(t.cost, 24), withAlpha(col.orange, 0.8), 'won'), line('오늘 누적', pad(t.cum_cost, 24), col.orange, 'won', 'y1')];
-      var ds3 = [bar('시간대별 결제 매출', pad(t.ad_rev, 24), withAlpha(col.green, 0.7), 'won'), line('오늘 누적 ROAS', pad(t.cum_roas, 24), col.green, 'pct', 'y1')];
+      var ds3 = cvChart ? [bar('시간대별 구매완료 전환매출', pad(t.conv_rev, 24), withAlpha(col.green, 0.7), 'won'), line('오늘 누적 구매완료 ROAS', pad(t.cum_conv_roas, 24), col.green, 'pct', 'y1')]
+                        : [bar('시간대별 결제 매출', pad(t.ad_rev, 24), withAlpha(col.green, 0.7), 'won'), line('오늘 누적 ROAS', pad(t.cum_roas, 24), col.green, 'pct', 'y1')];
       if (yes) {
         ds1.push(line('어제 누적', y.cum_imp, col.gray, 'count', 'y1', true));
         ds2.push(line('어제 누적', y.cum_cost, col.gray, 'won', 'y1', true));
-        ds3.push(line('어제 누적 ROAS', y.cum_roas, col.gray, 'pct', 'y1', true));
+        var yroas = cvChart ? y.cum_conv_roas : y.cum_roas;
+        if (yroas) ds3.push(line('어제 누적 ROAS', yroas, col.gray, 'pct', 'y1', true));
       }
       var ok = drawChart('c1', labels, ds1, { left: 'count', right: 'count' }) &&
                drawChart('c2', labels, ds2, { left: 'won', right: 'won' }) &&
@@ -996,7 +1160,13 @@ PAGE_HTML = r"""<!DOCTYPE html>
       var base = '막대 = 그 시간에 쌓인 값, 실선 = 오늘 누적' + (yes ? ', 점선 = 어제 누적' : '');
       note('n1', base + '. 오늘은 ' + thr + '시까지만 표시됩니다.');
       note('n2', base + '. 광고비는 네이버 광고관리의 총비용과 같은 값입니다.');
-      note('n3', '누적 ROAS = 0시부터 그 시각까지의 광고 유입 결제 매출 ÷ 광고비. 이른 시간에는 광고비가 적어 크게 흔들릴 수 있습니다. 이 그래프는 광고 숫자가 공개된 ' + thr + '시까지만 그리고, 위쪽 카드의 결제 매출·ROAS는 지금까지의 결제 기준입니다(광고비는 네이버가 마지막으로 공개한 값).' + (yes ? '' : ' (어제 시간대별 광고 숫자가 없어 비교선은 생략)'));
+      if (cvChart) {
+        note('n3', '누적 구매완료 ROAS = 0시부터 그 시각까지의 구매완료 전환매출 ÷ 광고비 (네이버 집계). 구매완료 전환은 광고비보다 2~3시간 늦게 반영되므로 최근 시간대 막대는 나중에 올라갈 수 있고, 그래서 누적 ROAS도 시간이 지나며 올라갑니다.' + (yes && y.cum_conv_roas ? '' : ' (어제 시간대별 전환 숫자가 없어 비교선은 생략)'));
+      } else if (cv) {
+        note('n3', '구매완료 전환의 시간대별 숫자를 아직 받지 못해 이 그래프만 주문 기준(결제일시)으로 그렸습니다. 위쪽 카드는 네이버 구매완료 전환매출입니다.');
+      } else {
+        note('n3', '누적 ROAS = 0시부터 그 시각까지의 광고 유입 결제 매출 ÷ 광고비. 이른 시간에는 광고비가 적어 크게 흔들릴 수 있습니다. 이 그래프는 광고 숫자가 공개된 ' + thr + '시까지만 그리고, 위쪽 카드의 결제 매출·ROAS는 지금까지의 결제 기준입니다(광고비는 네이버가 마지막으로 공개한 값).' + (yes ? '' : ' (어제 시간대별 광고 숫자가 없어 비교선은 생략)'));
+      }
       label('c1', 't1', 'n1'); label('c2', 't2', 'n2'); label('c3', 't3', 'n3');
       $('tableSection').hidden = true;
     }
@@ -1009,20 +1179,33 @@ PAGE_HTML = r"""<!DOCTYPE html>
       function series(key) { return rows.map(function (r) { return r[key]; }); }
       function shade(base) { return rows.map(function (r) { return r.partial ? withAlpha(base, 0.35) : withAlpha(base, 0.8); }); }
       $('t1').textContent = '일별 광고 노출수';
-      $('t2').textContent = '일별 광고비 소진액 · 광고 유입 결제 매출';
-      $('t3').textContent = '일별 ROAS';
+      var cv = d.basis === 'conv';
+      $('t2').textContent = cv ? '일별 광고비 소진액 · 구매완료 전환매출' : '일별 광고비 소진액 · 광고 유입 결제 매출';
+      $('t3').textContent = cv ? '일별 구매완료 ROAS' : '일별 ROAS';
       var ok = drawChart('c1', labels, [bar('노출수', series('imp'), shade(col.blue), 'count')], { left: 'count' }) &&
-               drawChart('c2', labels, [bar('광고비', series('cost'), shade(col.orange), 'won'), bar('광고 유입 결제 매출', rows.map(function (r) { return r.imp == null ? null : r.ad_rev; }), shade(col.green), 'won')], { left: 'won' }) &&
-               drawChart('c3', labels, [line('ROAS', series('roas'), col.green, 'pct'), line('ROAS (취소·반품 제외)', series('roas_net'), col.gray, 'pct', 'y', true)], { left: 'pct' });
+               drawChart('c2', labels, [bar('광고비', series('cost'), shade(col.orange), 'won'), bar(cv ? '구매완료 전환매출' : '광고 유입 결제 매출', rows.map(function (r) { return r.imp == null ? null : r.ad_rev; }), shade(col.green), 'won')], { left: 'won' }) &&
+               drawChart('c3', labels, cv ? [line('구매완료 ROAS', series('roas'), col.green, 'pct'), line('주문 기준 ROAS (참고)', series('ord_roas'), col.gray, 'pct', 'y', true)]
+                                         : [line('ROAS', series('roas'), col.green, 'pct'), line('ROAS (취소·반품 제외)', series('roas_net'), col.gray, 'pct', 'y', true)], { left: 'pct' });
       if (!ok) showEmpty('그래프 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.');
       var cov = d.covered_days < d.days ? ' 광고 숫자가 모인 날(' + d.covered_days + '일)만 합산했습니다.' : '';
       note('n1', '오른쪽 끝 연한 막대는 오늘(' + (rows[rows.length - 1].through_hour || 0) + '시까지)입니다.' + cov);
-      note('n2', '광고비와 광고 유입 결제 매출을 나란히 비교합니다.');
-      note('n3', 'ROAS = 광고 유입 결제금액 ÷ 광고비 × 100. 점선은 취소·반품을 뺀 값입니다.');
+      if (cv) {
+        note('n2', '광고비와 네이버가 집계한 구매완료 전환매출을 나란히 비교합니다.' + (d.rev_days < d.days ? ' 구매완료 전환 숫자를 받아 둔 날(' + d.rev_days + '일)만 막대·합계에 들어갑니다.' : ''));
+        note('n3', '구매완료 ROAS = 구매완료 전환매출 ÷ 광고비 × 100. 점선은 주문 기준(참고)입니다. 구매완료 전환은 늦게 반영되므로 오늘·어제 값은 나중에 올라갈 수 있습니다.');
+      } else {
+        note('n2', '광고비와 광고 유입 결제 매출을 나란히 비교합니다.');
+        note('n3', 'ROAS = 광고 유입 결제금액 ÷ 광고비 × 100. 점선은 취소·반품을 뺀 값입니다.');
+      }
       // 표
-      var head = '<tr><th scope="col">날짜</th><th scope="col">노출수</th><th scope="col">광고비</th><th scope="col">광고 유입 결제 매출</th><th scope="col">ROAS</th><th scope="col">클릭수</th><th scope="col">전체 결제 매출</th></tr>';
+      var head = cv ? '<tr><th scope="col">날짜</th><th scope="col">노출수</th><th scope="col">광고비</th><th scope="col">구매완료 전환매출</th><th scope="col">구매완료 ROAS</th><th scope="col">구매 건수</th><th scope="col">클릭수</th><th scope="col">주문 기준 광고 매출(참고)</th></tr>'
+                    : '<tr><th scope="col">날짜</th><th scope="col">노출수</th><th scope="col">광고비</th><th scope="col">광고 유입 결제 매출</th><th scope="col">ROAS</th><th scope="col">클릭수</th><th scope="col">전체 결제 매출</th></tr>';
       var body = rows.slice().reverse().map(function (r) {
         var label = r.date.slice(5).replace('-', '/') + '(' + wd(r.date) + ')' + (r.partial ? '<span class="tag">오늘 ' + (r.through_hour || 0) + '시까지</span>' : '');
+        if (cv) {
+          return '<tr class="' + (r.partial ? 'partial' : '') + '"><th scope="row">' + label + '</th><td class="num">' + fmtInt(r.imp) + '</td><td class="num">' + dash(r.cost, function (v) { return fmtInt(v) + '원'; }) +
+            '</td><td class="num">' + (r.imp == null ? '-' : dash(r.ad_rev, function (v) { return fmtInt(v) + '원'; })) + '</td><td class="num"><b>' + dash(r.roas, function (v) { return fmtInt(v) + '%'; }) + '</b></td><td class="num">' + (r.imp == null ? '-' : fmtInt(r.ad_cnt)) +
+            '</td><td class="num">' + fmtInt(r.clk) + '</td><td class="num">' + (r.imp == null ? '-' : fmtInt(r.ord_rev) + '원') + '</td></tr>';
+        }
         return '<tr class="' + (r.partial ? 'partial' : '') + '"><th scope="row">' + label + '</th><td class="num">' + fmtInt(r.imp) + '</td><td class="num">' + dash(r.cost, function (v) { return fmtInt(v) + '원'; }) +
           '</td><td class="num">' + (r.imp == null ? '-' : fmtInt(r.ad_rev) + '원') + '</td><td class="num"><b>' + dash(r.roas, function (v) { return fmtInt(v) + '%'; }) + '</b></td><td class="num">' + fmtInt(r.clk) + '</td><td class="num">' + fmtInt(r.store_rev) + '원</td></tr>';
       }).join('');
@@ -1035,7 +1218,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       var list = d.paths || [];
       var w = $('pathsWrap');
       if (!list.length) { w.hidden = true; $('pathTable').innerHTML = ''; return; }
-      var head = '<tr><th scope="col">유입경로 (' + esc(d.window_label || '') + ')</th><th scope="col">결제 건수</th><th scope="col">결제 금액</th><th scope="col">ROAS 반영</th></tr>';
+      var head = '<tr><th scope="col">유입경로 (' + esc(d.window_label || '') + ')</th><th scope="col">결제 건수</th><th scope="col">결제 금액</th><th scope="col">' + (d.basis === 'conv' ? '주문 기준(참고) 반영' : 'ROAS 반영') + '</th></tr>';
       var body = list.map(function (p) {
         var st = p.kind === 'included' ? '반영' : (p.kind === 'display' ? '제외 (디스플레이 광고)' : '제외');
         return '<tr><td>' + esc(p.path || '(알 수 없음)') + '</td><td class="num">' + fmtInt(p.count) + '</td><td class="num">' + fmtInt(p.amount) + '원</td><td>' + esc(st) + '</td></tr>';
@@ -1060,6 +1243,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
         return;
       }
       renderStatus(d);
+      applyBasis(d);
       var c = d.collector || {};
       // 수집기 쪽 문제(데이터 없음·읽기 오류·아직 비어 있음)는 안내 상자 하나로만 보여 줌 (배너와 중복 방지)
       if (d.view === 'none' || c.state === 'empty') {

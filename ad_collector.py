@@ -3,7 +3,7 @@
 """
 호구다 검색광고 수집기 (읽기 전용)
 
-네이버 검색광고 API에서 노출수·클릭수·광고비를 '읽기만' 해서 자체 데이터베이스(ad_data.db)에 쌓아 둡니다.
+네이버 검색광고 API에서 노출수·클릭수·광고비와 '구매완료 전환수·전환매출액'을 '읽기만' 해서 자체 데이터베이스(ad_data.db)에 쌓아 둡니다.
 대시보드 서버와는 별개의 프로그램(작업 스케줄러가 따로 실행)이며, 대시보드는 쌓인 숫자만 읽습니다.
 
 안전 원칙
@@ -19,6 +19,7 @@
   venv\\Scripts\\python ad_collector.py status         수집 상태와 쌓인 숫자 요약
   venv\\Scripts\\python ad_collector.py history 365    과거 1년치 '일별 합계'만 빠르게 채우기 (선택, 최대 730일, 7~10분)
   venv\\Scripts\\python ad_collector.py backfill 7     최근 7일치 시간대별·광고그룹·소재까지 채우기 (선택, 최대 90일)
+  venv\\Scripts\\python ad_collector.py conv-history 90  최근 90일의 '구매완료 전환' 일별 숫자 채우기 (자동 수집이 알아서 채우므로 보통 필요 없음)
   venv\\Scripts\\python ad_collector.py auto           (예약 작업이 매시 45분에 실행) 시간별 수집 + 하루 한 번 보정
   venv\\Scripts\\python ad_collector.py hourly         시간별 수집만 한 번
   venv\\Scripts\\python ad_collector.py daily [일수]    일별 보정(기본 최근 3일) + 광고그룹·소재(상품) 단위 수집
@@ -54,6 +55,10 @@ IS_WINDOWS = os.name == "nt"
 TASK_NAME = "HogudaAdCollector"
 DEFAULT_BASE = "https://api.searchad.naver.com"
 FIELDS = ["impCnt", "clkCnt", "salesAmt"]
+CONV_FIELDS = ["purchaseCcnt", "purchaseConvAmt"]   # 구매완료 전환수·전환매출액 (네이버가 2026-03 /stats 에 추가한 필드). 노출·클릭·광고비 호출과 따로 받는다.
+CATCHUP_DAYS = 90            # 구매완료 전환 일별 숫자를 채워 두는 최근 일수 (대시보드 '최근 30일' 보기 + 직전 30일 비교에 60일이면 충분)
+CATCHUP_PER_RUN = 45         # 한 번 실행에 채우는 최대 일수
+CATCHUP_BLOCK_HOURS = 6      # 연달아 못 받으면 이만큼 쉬었다가 다시 시도
 
 IDS_PER_CALL = 10            # /stats 한 번에 묻는 id 개수
 API_SPACING = 0.25           # 호출 사이 간격(초) - 과호출 방지
@@ -347,6 +352,10 @@ class Api:
         self.ids_comma = False       # 여러 id를 쉼표로 묶어야 하는 서버로 확인되면 켜짐
         self.preset_yday = False     # '어제'를 기간 지정으로 못 받으면 프리셋으로
         self.conn_fail = 0
+        self.conv_off = False        # 구매완료 전환 필드를 처음부터 거절(400)하면 이번 실행에서는 더 묻지 않음
+        self.conv_ok_once = False    # 이번 실행에서 전환 조회가 한 번이라도 성공했는지 (그 뒤의 400은 특정 캠페인 문제로 보고 그 부분만 건너뜀)
+        self.conv_hourly_off = False # 시간대별(breakdown) 전환을 처음부터 거절하면 이번 실행에서는 더 묻지 않음
+        self.conv_hourly_ok_once = False
         _secrets.extend([api_key, secret_key, str(customer_id)])
 
     def _once(self, path, params):
@@ -401,8 +410,8 @@ class Api:
             return status, body
         return status, body
 
-    def stats(self, ids, params):
-        p = {"fields": json.dumps(FIELDS)}
+    def stats(self, ids, params, fields=None):
+        p = {"fields": json.dumps(fields or FIELDS)}
         p.update(params)
         ids = list(ids)
         if len(ids) == 1:
@@ -418,7 +427,7 @@ class Api:
                 return st2, body2
         return st, body
 
-    def stats_day(self, ids, day, extra=None):
+    def stats_day(self, ids, day, extra=None, fields=None):
         """하루치 조회. day 는 날짜(date). 오늘은 프리셋, 그 밖에는 기간 지정(어제는 거절되면 프리셋)."""
         today = now_kst().date()
         p = {"timeIncrement": "allDays"}
@@ -429,11 +438,11 @@ class Api:
         else:
             p["timeRange"] = json.dumps({"since": day.isoformat(), "until": day.isoformat()})
         p.update(extra or {})
-        st, body = self.stats(ids, p)
+        st, body = self.stats(ids, p, fields)
         if st == 400 and "timeRange" in p and day == today - timedelta(days=1):
             p.pop("timeRange")
             p["datePreset"] = "yesterday"
-            st2, body2 = self.stats(ids, p)
+            st2, body2 = self.stats(ids, p, fields)
             if st2 == 200:
                 self.preset_yday = True
                 return st2, body2
@@ -492,6 +501,20 @@ CREATE INDEX IF NOT EXISTS ix_daily_ad_group ON daily_ad(adgroup_id, stat_date);
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, started_at TEXT, finished_at TEXT, ok INTEGER, calls INTEGER, note TEXT);
 CREATE TABLE IF NOT EXISTS daily_cover (
+  stat_date TEXT PRIMARY KEY, fetched_at TEXT);
+CREATE TABLE IF NOT EXISTS conv_snapshots (
+  stat_date TEXT, comp_tm TEXT, conv_comp_tm TEXT, fetched_at TEXT, conv_cnt NUMERIC, conv_amt NUMERIC,
+  PRIMARY KEY (stat_date, comp_tm));
+CREATE TABLE IF NOT EXISTS conv_snapshot_campaign (
+  stat_date TEXT, comp_tm TEXT, campaign_id TEXT, conv_cnt NUMERIC, conv_amt NUMERIC,
+  PRIMARY KEY (stat_date, comp_tm, campaign_id));
+CREATE TABLE IF NOT EXISTS conv_hourly (
+  stat_date TEXT, hour INTEGER, campaign_id TEXT, conv_cnt NUMERIC, conv_amt NUMERIC, comp_tm TEXT,
+  PRIMARY KEY (stat_date, hour, campaign_id));
+CREATE TABLE IF NOT EXISTS conv_daily (
+  stat_date TEXT, campaign_id TEXT, conv_cnt NUMERIC, conv_amt NUMERIC, fetched_at TEXT,
+  PRIMARY KEY (stat_date, campaign_id));
+CREATE TABLE IF NOT EXISTS conv_cover (
   stat_date TEXT PRIMARY KEY, fetched_at TEXT);
 """
 
@@ -662,6 +685,189 @@ def store_hourly(api, db, day, tot, ok_ids, errors):
     return mismatch
 
 
+# ---------------------------------------------------------------- 구매완료 전환 (노출·클릭·광고비와 따로, 실패해도 그쪽 수집에는 영향 없음)
+def _conv_pair(d):
+    return (num(d.get("purchaseCcnt")), num(d.get("purchaseConvAmt")))
+
+
+def _has_conv_key(d):
+    return "purchaseConvAmt" in d or "purchaseCcnt" in d
+
+
+def fetch_conv_totals(api, ids, day, problems):
+    """id 여러 개의 하루 '구매완료' 전환수·전환매출액 (네이버 광고관리 화면의 '구매완료 전환매출액'과 같은 값).
+    -> ({id: (건수, 금액)}, 성공 id 목록, 집계 기준시각)
+    응답에 전환 필드가 아예 없으면 0으로 채우지 않고 '못 받음'으로 본다. (필드를 모르는 서버 때문에 매출 0원으로 보이는 것을 막으려는 것)"""
+    res, ok_ids, comp = {}, [], None
+    if api.conv_off:
+        return res, ok_ids, comp
+    parts, seen_key = [], False
+    for chunk in chunks(ids, IDS_PER_CALL):
+        st, body = api.stats_day(chunk, day, fields=CONV_FIELDS)
+        if st != 200:
+            problems.append("구매완료 전환 숫자 조회 실패(%s, 응답 %s %s)" % (day.isoformat(), st, err_text(body)))
+            if st == 400 and not api.conv_ok_once:
+                api.conv_off = True                         # 처음부터 거절 → 이번 실행에서는 그만 묻는다
+                return {}, [], comp
+            continue
+        api.conv_ok_once = True
+        items, c, _y = parse_stats(body)
+        comp = comp or c
+        part = {}
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            iid = it.get("id")
+            if iid is None and len(chunk) == 1:
+                iid = chunk[0]
+            if iid in chunk:
+                seen_key = seen_key or _has_conv_key(it)
+                part[iid] = _conv_pair(it)
+        parts.append((chunk, part))
+    if parts and not seen_key and any(part for _c, part in parts):
+        problems.append("응답에 구매완료 전환 필드(purchaseConvAmt)가 없습니다(%s). 네이버가 이 필드를 주지 않는 것으로 보입니다." % day.isoformat())
+        return {}, [], comp
+    for chunk, part in parts:
+        ok_ids.extend(chunk)
+        for iid in chunk:
+            res[iid] = part.get(iid, (0, 0))
+    return res, ok_ids, comp
+
+
+def fetch_hourly_conv(api, cid, day, problems):
+    """캠페인 하나의 하루치 시간대별 구매완료 전환 [(시, 건수, 금액)]. 못 받거나 필드가 없으면 None."""
+    if api.conv_off or api.conv_hourly_off:
+        return None
+    st, body = api.stats_day([cid], day, {"breakdown": "hh24"}, fields=CONV_FIELDS)
+    if st != 200:
+        problems.append("시간대별 구매완료 전환 조회 실패(%s, 응답 %s %s)" % (day.isoformat(), st, err_text(body)))
+        if st == 400 and not api.conv_hourly_ok_once:
+            api.conv_hourly_off = True
+        return None
+    api.conv_hourly_ok_once = True
+    items, _comp, _cyc = parse_stats(body)
+    by_hour, seen, n_bd = {}, False, 0
+    for it in items:
+        if not isinstance(it, dict) or it.get("id") not in (None, cid):
+            continue
+        for b in it.get("breakdowns") or []:
+            h = parse_hour(b.get("name")) if isinstance(b, dict) else None
+            if h is None:
+                continue
+            n_bd += 1
+            seen = seen or _has_conv_key(b)
+            v = _conv_pair(b)
+            o = by_hour.get(h, (0, 0))
+            by_hour[h] = (o[0] + v[0], o[1] + v[1])
+    if n_bd and not seen:
+        problems.append("시간대별 응답에 구매완료 전환 필드가 없습니다(%s)." % day.isoformat())
+        api.conv_hourly_off = True
+        return None
+    return [(h,) + v for h, v in sorted(by_hour.items()) if any(v)]
+
+
+def store_conv_hourly(api, db, day, cres, ok_ids, comp, problems):
+    """전환이 있는 캠페인의 시간대별 전환을 받아 저장. 모든 캠페인을 받았으면 True."""
+    ds = day.isoformat()
+    done, rows = [], []
+    for cid in ok_ids:
+        if not any(cres.get(cid, (0, 0))):
+            done.append(cid)                                 # 전환이 없는 캠페인은 받을 것이 없음(기존 행은 지움)
+            continue
+        r = fetch_hourly_conv(api, cid, day, problems)
+        if r is None:
+            continue                                         # 못 받은 캠페인의 기존 행은 건드리지 않음
+        done.append(cid)
+        rows += [(ds, h, cid, cnt, amt, comp) for (h, cnt, amt) in r]
+    replace_rows(db, "conv_hourly", ds, "campaign_id", done, rows,
+                 ["stat_date", "hour", "campaign_id", "conv_cnt", "conv_amt", "comp_tm"])
+    return len(done) == len(ok_ids)
+
+
+def store_conv_day(api, db, day, cids, problems, hourly=False):
+    """하루치 '구매완료' 전환(캠페인별)을 받아 저장한다. 실패해도 예외를 던지지 않는다. -> 모든 캠페인을 받았으면 True"""
+    ds = day.isoformat()
+    fetched = now_kst().isoformat(timespec="seconds")
+    try:
+        cres, cok, ccomp = fetch_conv_totals(api, cids, day, problems)
+        if not cok:
+            return False
+        rows = [(ds, c, cres[c][0], cres[c][1], fetched) for c in cok if any(cres.get(c, (0, 0)))]
+        replace_rows(db, "conv_daily", ds, "campaign_id", cok, rows, ["stat_date", "campaign_id", "conv_cnt", "conv_amt", "fetched_at"])
+        full = len(cok) == len(cids)
+        if full:
+            db.execute("INSERT OR REPLACE INTO conv_cover (stat_date, fetched_at) VALUES (?, ?)", (ds, fetched))
+        if hourly:
+            store_conv_hourly(api, db, day, cres, cok, ccomp, problems)
+        return full
+    except AuthError:
+        raise
+    except CollectError as e:
+        problems.append(str(e))
+        return False
+
+
+def collect_conv_today(api, db, day, ids, comp_key, now, problems):
+    """오늘 누적 + 시간대별 구매완료 전환을 받아 저장. 광고 숫자 수집을 막지 않도록 실패해도 예외를 던지지 않는다. -> 상태(dict)"""
+    ds = day.isoformat()
+    info = {"ok": False, "amt": None, "cnt": None, "campaigns": 0, "hourly": False, "comp_tm": None}
+    try:
+        cres, cok, ccomp = fetch_conv_totals(api, ids, day, problems)
+        if not cok:
+            return info
+        if len(cok) != len(ids):                             # 일부 캠페인만 받은 합계는 실제보다 작으므로 저장하지 않음
+            problems.append("구매완료 전환을 일부 캠페인만 받아 이번 합계는 저장하지 않았습니다(%d/%d)." % (len(cok), len(ids)))
+            return info
+        cnt, amt = sum(v[0] for v in cres.values()), sum(v[1] for v in cres.values())
+        db.execute("INSERT OR REPLACE INTO conv_snapshots VALUES (?,?,?,?,?,?)",
+                   (ds, comp_key, ccomp, now.isoformat(timespec="seconds"), cnt, amt))
+        db.execute("DELETE FROM conv_snapshot_campaign WHERE stat_date=? AND comp_tm=?", (ds, comp_key))
+        db.executemany("INSERT INTO conv_snapshot_campaign VALUES (?,?,?,?,?)",
+                       [(ds, comp_key, c, v[0], v[1]) for c, v in cres.items() if any(v)])
+        info.update(ok=True, amt=amt, cnt=cnt, campaigns=sum(1 for v in cres.values() if any(v)), comp_tm=comp_key)
+        info["hourly"] = bool(store_conv_hourly(api, db, day, cres, cok, ccomp, problems))
+    except AuthError:
+        raise
+    except CollectError as e:
+        problems.append(str(e))
+    return info
+
+
+def conv_catchup(api, db, ctx, camps, limit=CATCHUP_PER_RUN, days=CATCHUP_DAYS, force=False):
+    """구매완료 전환 일별 숫자가 아직 없는 지난 날을 최근 것부터 채운다. -> (채운 날, 남은 날)
+    어제·그제는 시간대별 전환도 함께 받는다('어제 같은 시각 대비'용). 연달아 못 받으면 잠시 쉰다."""
+    if api.conv_off:
+        return 0, 0
+    now = now_kst()
+    block = meta_get(db, "conv_catchup_block")
+    if block and not force:
+        try:
+            if datetime.fromisoformat(block) > now:
+                return 0, 0
+        except ValueError:
+            pass
+    today = now.date()
+    have = {r[0] for r in db.execute("SELECT stat_date FROM conv_cover")}
+    todo = [d for d in (today - timedelta(days=i) for i in range(1, days + 1)) if d.isoformat() not in have]
+    left = len(todo)
+    cids = [c["id"] for c in camps]
+    done = miss = 0
+    for day in todo[:limit]:
+        if api.conv_off:
+            break
+        if store_conv_day(api, db, day, cids, ctx["errors"], hourly=(day >= today - timedelta(days=2))):
+            done += 1
+            left -= 1
+            miss = 0
+        else:
+            miss += 1
+            if miss >= 3:
+                meta_set(db, "conv_catchup_block", (now + timedelta(hours=CATCHUP_BLOCK_HOURS)).isoformat(timespec="seconds"))
+                break
+    db.commit()
+    return done, left
+
+
 def sum3(vals):
     a = b = c = 0
     for v in vals:
@@ -682,6 +888,7 @@ def run_hourly(api, db, ctx):
     camps = fetch_campaigns(api, db)
     if not camps:
         raise CollectError("사용 중인 캠페인이 없습니다.")
+    ctx["camps"] = camps
     ids = [c["id"] for c in camps]
     waited, attempt = 0, 0
     while True:
@@ -713,6 +920,7 @@ def run_hourly(api, db, ctx):
     db.executemany("INSERT INTO snapshot_campaign VALUES (?,?,?,?,?,?)",
                    [(ds, comp_key, cid, v[0], v[1], v[2]) for cid, v in tot.items() if any(v)])
     mismatch = store_hourly(api, db, day, tot, ok_ids, errors)
+    conv = collect_conv_today(api, db, day, ids, comp_key, now, errors)
     through = cyc_dt.hour if (cyc_dt and cyc_dt.date() == day) else 0
     meta_set(db, "last_comp_tm", comp_key)
     meta_set(db, "last_hourly_at", now.isoformat(timespec="seconds"))
@@ -728,9 +936,13 @@ def run_hourly(api, db, ctx):
         "comp_label": comp_dt.strftime("%H:%M") if comp_dt else None, "cycle_base": cyc, "through_hour": through,
         "imp": imp, "clk": clk, "cost": cost, "active_campaigns": sum(1 for v in tot.values() if any(v)),
         "calls": api.calls - calls0, "waited_secs": waited, "stale": bool(stale), "mismatch": mismatch,
-        "errors": errors[:5]}
+        "conv": conv, "errors": errors[:5]}
     msg = "시간별 수집 완료: %d시까지 반영(집계 기준 %s) · 노출 %s / 클릭 %s / 광고비 %s원" % (
         through, comp_dt.strftime("%H:%M") if comp_dt else "?", fmt(imp), fmt(clk), fmt(cost))
+    if conv["ok"]:
+        msg += " · 구매완료 전환매출 %s원(%s건)%s" % (fmt(conv["amt"]), fmt(conv["cnt"]), "" if conv["hourly"] else " [시간대별 전환은 못 받음]")
+    else:
+        msg += " · 구매완료 전환매출은 이번에 받지 못했습니다(collector.log 참고)"
     if stale:
         msg += "  ※ 새 기준시각이 아직 올라오지 않아 이전 시간 값입니다"
     say(msg)
@@ -761,6 +973,7 @@ def reconcile_day(api, db, day, camps, errors, deep=True, hourly=True):
         db.execute("INSERT OR REPLACE INTO daily_cover (stat_date, fetched_at) VALUES (?, ?)", (ds, fetched))
     if hourly:
         store_hourly(api, db, day, tot, ok_ids, errors)
+    store_conv_day(api, db, day, cids, errors, hourly=hourly)       # 구매완료 전환(실패해도 위 광고 숫자에는 영향 없음)
 
     if deep:
         groups = [g for g in load_groups(db) if g["campaign_id"] in ctype]      # 삭제된 캠페인의 그룹은 제외
@@ -922,6 +1135,21 @@ def run_history(api, db, ctx, days):
     return msg
 
 
+def run_conv_history(api, db, ctx, days):
+    """최근 days일의 '구매완료 전환' 일별 숫자를 채운다. 이미 받아 둔 날은 건너뛴다. (자동 수집이 알아서 채우므로 보통 직접 실행할 필요는 없음)"""
+    camps = fetch_campaigns(api, db)
+    if not camps:
+        raise CollectError("사용 중인 캠페인이 없습니다.")
+    say("최근 %d일 중 구매완료 전환 숫자가 없는 날을 받습니다." % days)
+    done, left = conv_catchup(api, db, ctx, camps, limit=days, days=days, force=True)
+    ctx["status"]["conv_history"] = {"at": now_kst().isoformat(timespec="seconds"), "done": done, "left": left}
+    if api.conv_off:
+        raise CollectError("네이버가 구매완료 전환 필드(purchaseCcnt·purchaseConvAmt)를 받아 주지 않았습니다. " + (ctx["errors"][-1] if ctx["errors"] else ""))
+    msg = "구매완료 전환 일별 숫자 %d일을 채웠습니다.%s" % (done, (" 못 받은 날 %d일(잠시 뒤 다시 실행하면 이어서 받습니다)" % left) if left else "")
+    say(msg)
+    return msg
+
+
 def run_backfill(api, db, ctx, days):
     errors = ctx["errors"]
     calls0 = api.calls
@@ -1055,6 +1283,15 @@ def job_auto(api, db, ctx, force_daily=False):
     db.commit()
     if force_daily or daily_due(db):
         note += " / " + run_daily(api, db, ctx, RECONCILE_DAYS)
+    try:                                                   # 지난 날의 구매완료 전환 숫자를 알아서 채움(광고 숫자 수집과 별개)
+        done, left = conv_catchup(api, db, ctx, ctx.get("camps") or [])
+        if done:
+            say("구매완료 전환 일별 숫자 %d일을 채웠습니다.%s" % (done, (" (남은 %d일)" % left) if left else ""))
+        ctx["status"].setdefault("hourly", {})["conv_catchup"] = {"done": done, "left": left}
+    except AuthError:
+        raise
+    except CollectError as e:
+        ctx["errors"].append(str(e))
     return note
 
 
@@ -1402,6 +1639,13 @@ def cmd_status():
                 out("  ※ 마지막 수집이 %d분 전입니다. 예약 작업이 도는지 확인해 주세요." % age)
         except (KeyError, ValueError, TypeError):
             pass
+    cv = (h or {}).get("conv")
+    if h and cv is not None:
+        if cv.get("ok"):
+            out("구매완료 전환(마지막 수집): 전환매출 %s원 · %s건 · 전환이 있는 캠페인 %s개 · 시간대별 전환 %s" % (
+                fmt(cv.get("amt")), fmt(cv.get("cnt")), cv.get("campaigns"), "받음" if cv.get("hourly") else "못 받음(대시보드 그래프는 주문 기준으로 대신 그림)"))
+        else:
+            out("※ 구매완료 전환(마지막 수집): 받지 못했습니다. 아래 '최근 오류'와 collector.log 를 확인하세요.")
     d = st.get("daily")
     if d:
         out("마지막 일별 보정: %s · 최근 %s일 · 불일치 %s건 · 호출 %s회" % (str(d.get("at", ""))[:16].replace("T", " "), d.get("days"), d.get("anomalies"), d.get("calls")))
@@ -1421,6 +1665,20 @@ def cmd_status():
         n_hday = db.execute("SELECT COUNT(DISTINCT stat_date) FROM hourly").fetchone()[0]
         r = db.execute("SELECT MIN(stat_date), MAX(stat_date), COUNT(DISTINCT stat_date) FROM daily_campaign").fetchone()
         out("쌓인 데이터: 시간별 수집 %d회 · 시간대별 %d일치 · 일별 %s ~ %s (%d일)" % (n_snap, n_hday, r[0] or "-", r[1] or "-", r[2] or 0))
+        try:
+            r2 = db.execute("SELECT stat_date, comp_tm, conv_cnt, conv_amt FROM conv_snapshots ORDER BY stat_date DESC, comp_tm DESC LIMIT 1").fetchone()
+            cov = db.execute("SELECT COUNT(*), MIN(stat_date), MAX(stat_date) FROM conv_cover").fetchone()
+            out("구매완료 전환 일별 숫자: %d일 (%s ~ %s)" % (cov[0] or 0, cov[1] or "-", cov[2] or "-"))
+            if r2:
+                dt2 = tm_to_dt(r2[1])
+                out("오늘 구매완료 전환(네이버 집계 %s): %s원 · %s건  ※ 검색광고 화면의 '구매완료 전환매출액'과 비교해 보세요 (전환은 노출·클릭보다 늦게 반영됩니다)" % (
+                    dt2.strftime("%H:%M") if dt2 else r2[1], fmt(r2[3]), fmt(r2[2])))
+                for nm, a, b in db.execute(
+                        "SELECT COALESCE(c.name, s.campaign_id), s.conv_cnt, s.conv_amt FROM conv_snapshot_campaign s "
+                        "LEFT JOIN campaigns c ON c.campaign_id=s.campaign_id WHERE s.stat_date=? AND s.comp_tm=? ORDER BY s.conv_amt DESC", (r2[0], r2[1])):
+                    out("  - %s: 구매 %s건 / 전환매출 %s원" % (nm, fmt(a), fmt(b)))
+        except sqlite3.Error:
+            out("구매완료 전환: 아직 받은 데이터가 없습니다 (수집기가 새 버전으로 한 번 돌아야 생깁니다)")
         na = db.execute("SELECT COUNT(*), SUM(CASE WHEN mall_product_id IS NOT NULL AND mall_product_id!='' THEN 1 ELSE 0 END) FROM ads WHERE deleted=0").fetchone()
         ng = db.execute("SELECT COUNT(*) FROM adgroups WHERE deleted=0").fetchone()[0]
         out("목록: 광고그룹 %d개 · 쇼핑 소재 %d개 (상품번호 연결 %d개)" % (ng, na[0] or 0, na[1] or 0))
@@ -1470,6 +1728,15 @@ def main(argv):
         if cmd == "daily":
             return run_job("daily", lambda a, d, c: run_daily(a, d, c, days))
         return run_job("backfill", lambda a, d, c: run_backfill(a, d, c, days))
+    if cmd == "conv-history":
+        try:
+            days = int(argv[2]) if len(argv) > 2 else CATCHUP_DAYS
+        except ValueError:
+            days = 0
+        if not 1 <= days <= MAX_HISTORY_DAYS:
+            out("일수는 1~%d 사이의 숫자로 적어 주세요. 예: python ad_collector.py conv-history 90" % MAX_HISTORY_DAYS)
+            return 2
+        return run_job("conv-history", lambda a, d, c: run_conv_history(a, d, c, days))
     if cmd == "history":
         try:
             days = int(argv[2]) if len(argv) > 2 else 365
