@@ -1,0 +1,1175 @@
+# -*- coding: utf-8 -*-
+"""
+키워드 순위 화면 (메뉴 '광고·순위' 안의 '키워드 순위', 주소 /rank)
+
+순위 수집기(rank_collector.py)가 매시간 쌓아 둔 rank_data.db 를 '읽기만' 해서 보여줍니다.
+  - 키워드(+상품) 단위 현재 순위, 어제 같은 시각 대비, 최근 추이, 하락 주의 목록
+  - 행을 펼치면 시간별 순위 그래프와, 그 상품의 일별 결제·광고 숫자를 날짜별로 겹쳐서 표시
+    (결제 숫자: 대시보드의 orders.db, 광고 숫자: 광고 수집기의 ad_data.db — 둘 다 읽기 전용)
+
+안전 원칙
+  * 순위 서비스의 연동 주소(열쇠)는 이 파일이 읽지도 쓰지도 않습니다. 쌓인 숫자(rank_data.db)만 읽습니다.
+  * 순위 데이터가 없거나 오류가 나도 대시보드의 다른 화면은 평소처럼 동작합니다 (dashboard.py 에서 예외를 삼킵니다).
+"""
+
+import json
+import os
+import sqlite3
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from flask import Response, jsonify, request
+
+KST = timezone(timedelta(hours=9))
+RANK_DB_FILE = "rank_data.db"
+RANK_STATUS_FILE = "status.json"
+AD_DB_FILE = "ad_data.db"
+
+STALE_AFTER_MIN = 150          # 수집기가 이만큼(분) 넘게 성공하지 못하면 '멈춤' 안내 (매시 20분 수집)
+LAG_WARN_HOURS = 3             # 서비스 표의 가장 최근 측정이 현재보다 이만큼(시간) 이상 늦으면 안내
+CUR_MAX_AGE_HOURS = 6          # 키워드의 '현재 순위'로 인정하는 최대 오래됨(가장 최근 측정 시각 기준)
+CACHE_TTL_SECONDS = 20
+RANGE_DAYS = (1, 3, 7, 30)
+SPARK_MAX_POINTS = 48
+NOT_REVENUE_STATUSES = ("CANCELED", "RETURNED", "CANCELED_BY_NOPAYMENT")
+
+_cache = {}
+_cache_lock = threading.Lock()
+
+
+def now_kst():
+    return datetime.now(KST)
+
+
+def _ts(dt):
+    return dt.strftime("%Y-%m-%d %H:00")
+
+
+def _dt(ts):
+    return datetime.strptime(ts, "%Y-%m-%d %H:%M")
+
+
+def _num(x):
+    try:
+        return int(round(float(x)))
+    except (TypeError, ValueError):
+        return 0
+
+
+def rank_dir():
+    d = os.environ.get("HOGUDA_RANK_DIR")
+    if d:
+        return d
+    if os.name == "nt":
+        return os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "HogudaRank")
+    return os.path.join(os.path.expanduser("~"), ".hoguda_rank")
+
+
+def ad_dir():
+    d = os.environ.get("HOGUDA_AD_DIR")
+    if d:
+        return d
+    if os.name == "nt":
+        return os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "HogudaAd")
+    return os.path.join(os.path.expanduser("~"), ".hoguda_ad")
+
+
+def _open_ro(path):
+    """읽기 전용으로 연다. 파일이 없으면 None."""
+    if not os.path.exists(path):
+        return None
+    conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA query_only=1")
+    return conn
+
+
+def open_rank_db():
+    return _open_ro(os.path.join(rank_dir(), RANK_DB_FILE))
+
+
+def read_status():
+    try:
+        with open(os.path.join(rank_dir(), RANK_STATUS_FILE), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+# ---------------------------------------------------------------- 수집 상태 판단
+def collector_info(now, db, status, newest_ts, error=None):
+    """순위 수집이 잘 돌고 있는지 사람이 읽을 문장으로. level: ok / warn / bad"""
+    info = {"state": "ok", "level": "ok", "message": "", "last_at": None}
+    if error:
+        info.update(state="error", level="bad", message="순위 데이터를 읽지 못했습니다. (%s)" % error)
+        return info
+    if db is None:
+        info.update(state="missing", level="bad",
+                    message="순위 수집 데이터가 아직 없습니다. 서버에서 순위 수집기 설정(rank_collector.py setup)을 먼저 끝내 주세요.")
+        return info
+    ls = status.get("last_success") if isinstance(status.get("last_success"), dict) else {}
+    last_at = None
+    try:
+        if ls.get("at"):
+            last_at = datetime.fromisoformat(ls["at"])
+    except ValueError:
+        last_at = None
+    if last_at is not None and last_at.tzinfo is None:
+        last_at = last_at.replace(tzinfo=KST)
+    if last_at is not None:
+        info["last_at"] = last_at.astimezone(KST).strftime("%Y-%m-%d %H:%M")
+    err = status.get("last_error") if isinstance(status.get("last_error"), dict) else None
+    err_msg = str(err.get("message"))[:200] if err and err.get("message") else ""
+    if newest_ts is None:
+        info.update(state="empty", level="warn", message="순위 수집은 설정됐지만 아직 순위가 쌓이지 않았습니다. 다음 정시 20분 수집을 기다려 주세요.")
+        return info
+    if last_at is not None:
+        age_min = (now - last_at.astimezone(KST)).total_seconds() / 60.0
+        if age_min > STALE_AFTER_MIN:
+            msg = "순위 수집이 %d시간 %d분째 성공하지 못했습니다. 아래 순위는 마지막 수집 때의 값입니다." % (int(age_min // 60), int(age_min % 60))
+            if err_msg:
+                msg += " 마지막 오류: " + err_msg
+            info.update(state="stale", level="bad", message=msg)
+            return info
+    lag_h = (now.replace(tzinfo=None) - _dt(newest_ts)).total_seconds() / 3600.0
+    if lag_h >= LAG_WARN_HOURS:
+        info.update(state="lag", level="warn",
+                    message="순위 서비스의 가장 최근 측정이 %d시간 전(%s)입니다. 서비스 쪽 갱신이 늦어지고 있을 수 있습니다." % (int(lag_h), _short(newest_ts)))
+        return info
+    if err_msg and last_at is not None:
+        try:
+            err_at = datetime.fromisoformat(str(err.get("at")))
+            if err_at.tzinfo is None:
+                err_at = err_at.replace(tzinfo=KST)
+        except (ValueError, TypeError):
+            err_at = None
+        if err_at is not None and err_at >= last_at:
+            info.update(state="error", level="warn", message="최근 수집이 실패했습니다: " + err_msg)
+    return info
+
+
+def _short(ts):
+    """'2026-12-18 13:00' -> '12/18 13시'"""
+    try:
+        d = _dt(ts)
+        return "%d/%d %d시" % (d.month, d.day, d.hour)
+    except (TypeError, ValueError):
+        return str(ts)
+
+
+# ---------------------------------------------------------------- 목록 만들기
+def _load_series(db, start_ts):
+    """tid -> [(ts, rank, outside), ...] (시각 순)"""
+    out = {}
+    for tid, ts, rk, ou in db.execute("SELECT tid, ts, rank, outside FROM ranks WHERE ts >= ? ORDER BY tid, ts", (start_ts,)):
+        out.setdefault(tid, []).append((ts, rk, ou))
+    return out
+
+
+def _cell(rk, ou):
+    return {"r": rk, "o": 1 if ou else 0}
+
+
+def _pick_d24(series_map, newest_dt):
+    """어제 같은 시각의 값. 그 시각이 비었으면 앞뒤 1시간 안에서 가장 가까운 값."""
+    for off in (0, -1, 1):
+        t = _ts(newest_dt - timedelta(hours=24) + timedelta(hours=off))
+        if t in series_map:
+            rk, ou = series_map[t]
+            return _cell(rk, ou)
+    return None
+
+
+def build_list(db, days, now):
+    newest = db.execute("SELECT MAX(ts) FROM ranks").fetchone()[0]
+    first = db.execute("SELECT MIN(ts) FROM ranks").fetchone()[0]
+    payload = {"view": "empty", "days": days, "newest": newest, "first": first}
+    inactive = db.execute("SELECT COUNT(*) FROM tracked WHERE active = 0").fetchone()[0]
+    tracked = db.execute("SELECT id, keyword, product_no, product_name, grp, is_main, ord FROM tracked WHERE active = 1 ORDER BY ord, id").fetchall()
+    payload["meta"] = {"tracked": len(tracked), "inactive": inactive}
+    if not newest or not tracked:
+        return payload
+    newest_dt = _dt(newest)
+    win_start = newest_dt - timedelta(hours=max(days * 24, 25))
+    range_start = newest_dt - timedelta(hours=days * 24)
+    series = _load_series(db, _ts(win_start))
+    step = max(1, -(-(days * 24 + 1) // SPARK_MAX_POINTS))      # 올림 나눗셈: 점 하나가 나타내는 시간(점은 최대 48개)
+    n_buckets = -(-(days * 24 + 1) // step)
+    cur_floor = _ts(newest_dt - timedelta(hours=CUR_MAX_AGE_HOURS))
+    rows, groups = [], {}
+    for tid, kw, pno, pname, grp, main, order in tracked:
+        s = series.get(tid, [])
+        smap = {ts: (rk, ou) for ts, rk, ou in s}
+        cur = None
+        for ts, rk, ou in reversed(s):
+            if ts >= cur_floor:
+                cur = _cell(rk, ou)
+                cur["ts"] = ts
+            break
+        in_range = [x for x in s if x[0] >= _ts(range_start)]
+        nums = [x[1] for x in in_range if not x[2] and x[1] is not None]
+        spark = [0] * n_buckets
+        for ts, rk, ou in in_range:
+            idx = int((_dt(ts) - range_start).total_seconds() // 3600) // step
+            if 0 <= idx < n_buckets:
+                spark[idx] = -1 if ou else (rk if rk else 0)
+        g = grp or "(그룹 없음)"
+        groups[g] = groups.get(g, 0) + 1
+        rows.append({
+            "id": tid, "keyword": kw, "product_no": pno, "name": pname or "", "grp": g, "main": 1 if main else 0, "ord": order,
+            "cur": cur, "d24": _pick_d24(smap, newest_dt),
+            "best": min(nums) if nums else None, "worst": max(nums) if nums else None,
+            "avg": round(sum(nums) / len(nums), 1) if nums else None,
+            "out_n": sum(1 for x in in_range if x[2]), "n": len(in_range), "spark": spark,
+        })
+    payload.update(view="list", rows=rows, groups=[{"name": k, "count": v} for k, v in sorted(groups.items(), key=lambda kv: min(r["ord"] or 0 for r in rows if r["grp"] == kv[0]))])
+    hours_have = int((newest_dt - _dt(first)).total_seconds() // 3600) + 1
+    payload["meta"].update(hours_have=hours_have, spark_step=step)
+    return payload
+
+
+def compute_list(days, now=None):
+    now = now or now_kst()
+    db, err = None, None
+    try:
+        db = open_rank_db()
+    except (sqlite3.Error, OSError) as e:
+        err = type(e).__name__
+    status = read_status()
+    payload = {"ok": True, "now": now.isoformat(timespec="seconds")}
+    try:
+        newest = None
+        if db is not None:
+            try:
+                payload.update(build_list(db, days, now))
+                newest = payload.get("newest")
+            except sqlite3.Error as e:
+                err = "읽는 중 오류 " + type(e).__name__
+                payload["view"] = "none"
+        else:
+            payload["view"] = "none"
+        payload["collector"] = collector_info(now, db, status, newest, err)
+        return payload
+    finally:
+        if db is not None:
+            db.close()
+
+
+def cached_list(days):
+    now_t = time.time()
+    with _cache_lock:
+        hit = _cache.get(days)
+        if hit and now_t - hit[0] < CACHE_TTL_SECONDS:
+            return hit[1]
+    payload = compute_list(days)
+    with _cache_lock:
+        _cache[days] = (now_t, payload)
+        if len(_cache) > 8:
+            _cache.clear()
+    return payload
+
+
+# ---------------------------------------------------------------- 상세 (펼친 행)
+def _orders_by_day(get_connection, product_no, d0, d1):
+    """상품의 일별 결제 건수·금액(취소·반품 제외). 주문 데이터가 없거나 읽을 수 없으면 None."""
+    conn = None
+    try:
+        conn = get_connection()
+        bad = ",".join("'%s'" % s for s in NOT_REVENUE_STATUSES)
+        start = "%sT00:00:00.000+09:00" % d0.isoformat()
+        end = "%sT00:00:00.000+09:00" % (d1 + timedelta(days=1)).isoformat()
+        rows = conn.execute(
+            "SELECT substr(payment_date, 1, 10), COUNT(*), COALESCE(SUM(total_payment_amount), 0) FROM product_orders "
+            "WHERE product_id = ? AND payment_date >= ? AND payment_date < ? AND COALESCE(product_order_status, '') NOT IN (%s) GROUP BY 1" % bad,
+            (str(product_no), start, end)).fetchall()
+        return {r[0]: {"orders": int(r[1] or 0), "revenue": _num(r[2])} for r in rows}
+    except (sqlite3.Error, OSError):
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _ads_by_day(product_no, d0, d1):
+    """상품에 연결된 쇼핑검색광고 소재의 일별 노출·클릭·광고비. 연결된 소재가 없으면 None."""
+    ad = None
+    try:
+        ad = _open_ro(os.path.join(ad_dir(), AD_DB_FILE))
+        if ad is None:
+            return None
+        n = ad.execute("SELECT COUNT(*) FROM ads WHERE mall_product_id = ?", (str(product_no),)).fetchone()[0]
+        if not n:
+            return None
+        rows = ad.execute(
+            "SELECT d.stat_date, COALESCE(SUM(d.imp), 0), COALESCE(SUM(d.clk), 0), COALESCE(SUM(d.cost), 0) FROM daily_ad d "
+            "JOIN ads a ON a.ad_id = d.ad_id WHERE a.mall_product_id = ? AND d.stat_date >= ? AND d.stat_date <= ? GROUP BY d.stat_date",
+            (str(product_no), d0.isoformat(), d1.isoformat())).fetchall()
+        return {"ads": int(n), "days": {r[0]: {"imp": _num(r[1]), "clk": _num(r[2]), "cost": _num(r[3])} for r in rows}}
+    except (sqlite3.Error, OSError):
+        return None
+    finally:
+        if ad is not None:
+            ad.close()
+
+
+def build_detail(db, tid, days, get_connection, now=None):
+    t = db.execute("SELECT id, keyword, product_no, product_name, grp, is_main FROM tracked WHERE id = ?", (tid,)).fetchone()
+    if t is None:
+        return None
+    newest = db.execute("SELECT MAX(ts) FROM ranks").fetchone()[0]
+    out = {"ok": True, "id": t[0], "keyword": t[1], "product_no": t[2], "name": t[3] or "", "grp": t[4] or "", "main": 1 if t[5] else 0,
+           "days": days, "newest": newest, "series": [], "daily": [], "others": [], "orders_ok": False, "ad": None}
+    if not newest:
+        return out
+    newest_dt = _dt(newest)
+    start_dt = newest_dt - timedelta(hours=days * 24)
+    out["start"] = _ts(start_dt)
+    series = db.execute("SELECT ts, rank, outside FROM ranks WHERE tid = ? AND ts >= ? ORDER BY ts", (tid, _ts(start_dt))).fetchall()
+    out["series"] = [[ts, rk, 1 if ou else 0] for ts, rk, ou in series]
+
+    by_day = {}
+    for ts, rk, ou in series:
+        d = by_day.setdefault(ts[:10], {"nums": [], "out": 0, "n": 0})
+        d["n"] += 1
+        if ou:
+            d["out"] += 1
+        elif rk is not None:
+            d["nums"].append(rk)
+    first = db.execute("SELECT MIN(ts) FROM ranks").fetchone()[0]
+    d0, d1 = max(start_dt, _dt(first)).date(), newest_dt.date()          # 순위 기록이 시작된 날부터 보여 줌
+    orders = _orders_by_day(get_connection, t[2], d0, d1) if get_connection else None
+    ads = _ads_by_day(t[2], d0, d1)
+    out["orders_ok"] = orders is not None
+    out["ad"] = {"ads": ads["ads"]} if ads else None
+    day = d0
+    while day <= d1:
+        k = day.isoformat()
+        r = by_day.get(k, {"nums": [], "out": 0, "n": 0})
+        row = {"date": k, "n": r["n"], "out_n": r["out"],
+               "avg": round(sum(r["nums"]) / len(r["nums"]), 1) if r["nums"] else None,
+               "best": min(r["nums"]) if r["nums"] else None, "worst": max(r["nums"]) if r["nums"] else None,
+               "orders": (orders or {}).get(k, {}).get("orders", 0) if orders is not None else None,
+               "revenue": (orders or {}).get(k, {}).get("revenue", 0) if orders is not None else None}
+        if ads:
+            a = ads["days"].get(k)
+            row.update(imp=a["imp"] if a else None, clk=a["clk"] if a else None, cost=a["cost"] if a else None)
+        out["daily"].append(row)
+        day += timedelta(days=1)
+
+    cur_floor = _ts(newest_dt - timedelta(hours=CUR_MAX_AGE_HOURS))
+    for oid, kw in db.execute("SELECT id, keyword FROM tracked WHERE active = 1 AND product_no = ? AND id != ? ORDER BY ord, id", (t[2], tid)).fetchall():
+        last = db.execute("SELECT ts, rank, outside FROM ranks WHERE tid = ? ORDER BY ts DESC LIMIT 1", (oid,)).fetchone()
+        cur = _cell(last[1], last[2]) if last and last[0] >= cur_floor else None
+        out["others"].append({"id": oid, "keyword": kw, "cur": cur})
+    return out
+
+
+def register_rank_stats(app, login_required, get_connection):
+    @app.route("/rank")
+    @login_required
+    def rank_page():
+        return Response(PAGE_HTML, mimetype="text/html", headers={"Cache-Control": "no-store"})
+
+    @app.route("/api/rank")
+    @login_required
+    def api_rank():
+        try:
+            days = int(request.args.get("range", "7"))
+        except ValueError:
+            days = 7
+        if days not in RANGE_DAYS:
+            days = 7
+        try:
+            payload = cached_list(days)
+        except Exception as e:  # 순위 화면 문제가 대시보드 전체로 번지지 않게
+            return jsonify({"ok": False, "error": type(e).__name__}), 500, {"Cache-Control": "no-store"}
+        return jsonify(payload), 200, {"Cache-Control": "no-store"}
+
+    @app.route("/api/rank/detail")
+    @login_required
+    def api_rank_detail():
+        try:
+            tid = int(request.args.get("id", "0"))
+            days = int(request.args.get("range", "7"))
+        except ValueError:
+            return jsonify({"ok": False, "error": "bad-request"}), 400, {"Cache-Control": "no-store"}
+        if days not in RANGE_DAYS:
+            days = 7
+        db = None
+        try:
+            db = open_rank_db()
+            if db is None:
+                return jsonify({"ok": False, "error": "no-data"}), 404, {"Cache-Control": "no-store"}
+            res = build_detail(db, tid, days, get_connection)
+        except Exception as e:
+            return jsonify({"ok": False, "error": type(e).__name__}), 500, {"Cache-Control": "no-store"}
+        finally:
+            if db is not None:
+                db.close()
+        if res is None:
+            return jsonify({"ok": False, "error": "not-found"}), 404, {"Cache-Control": "no-store"}
+        return jsonify(res), 200, {"Cache-Control": "no-store"}
+
+
+# ---------------------------------------------------------------- 화면
+PAGE_HTML = r"""<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>키워드 순위 - 호구다</title>
+<link rel="icon" type="image/png" href="/static/favicon-v2.png">
+<script>
+  (function () {
+    const saved = localStorage.getItem('theme');
+    const theme = (saved === 'light' || saved === 'dark')
+      ? saved
+      : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    document.documentElement.setAttribute('data-theme', theme);
+  })();
+</script>
+<style>
+  :root, [data-theme="light"] {
+    --bg-page: #f5f6f8; --text-primary: #222; --text-secondary: #555; --text-muted: #6f7482; --text-faint: #80848f;
+    --bg-card: #ffffff; --card-shadow: 0 1px 3px rgba(0,0,0,0.08); --border-light: #eee; --border-input: #d9dbe2;
+    --table-header-bg: #fafafa; --nav-bg: #ffffff; --row-hover: #f5f6fb;
+    --c-blue: #3b4ecb; --c-green: #03a24a; --c-green-text: #027a37; --c-orange: #e8780a; --c-red: #d92b2b; --c-gray: #8d93a8;
+    --warn-bg: #fff4dd; --warn-text: #8a5a00; --bad-bg: #ffe5e5; --bad-text: #a61b1b;
+    --good-bg: rgba(3,162,74,0.12); --good-bg-soft: rgba(3,162,74,0.07);
+    --up-bg: #ffe1e1; --up-text: #c42020; --down-bg: #e1ecff; --down-text: #2450c4;
+  }
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --bg-page: #14141f; --text-primary: #e4e4ea; --text-secondary: #b8b8c4; --text-muted: #9a9aa8; --text-faint: #8a8a98;
+    --bg-card: #1e1e2e; --card-shadow: 0 1px 3px rgba(0,0,0,0.4); --border-light: #2e2e42; --border-input: #3a3a4e;
+    --table-header-bg: #24243a; --nav-bg: #1e1e2e; --row-hover: #26263a;
+    --c-blue: #7d8cf0; --c-green: #4ade80; --c-green-text: #4ade80; --c-orange: #ffa94d; --c-red: #ff6b6b; --c-gray: #8a8fa6;
+    --warn-bg: #3a3014; --warn-text: #ffd479; --bad-bg: #3d1a1a; --bad-text: #ff9a9a;
+    --good-bg: rgba(74,222,128,0.16); --good-bg-soft: rgba(74,222,128,0.08);
+    --up-bg: rgba(217,43,43,0.2); --up-text: #ff8a8a; --down-bg: rgba(43,92,217,0.24); --down-text: #8fb0ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { overflow-x: clip; }
+  body { font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; background: var(--bg-page); margin: 0; padding: 24px; color: var(--text-primary); }
+  h1 { font-size: 20px; margin: 0 0 12px; text-wrap: balance; }
+  h2 { font-size: 15px; margin: 0 0 10px; text-wrap: balance; }
+  .num { font-variant-numeric: tabular-nums; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  a:focus-visible, button:focus-visible, summary:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--c-blue); outline-offset: 2px; }
+  a, button { touch-action: manipulation; }
+
+  .seg { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+  .seg a, .seg button, .opt-toggle {
+    font: inherit; text-decoration: none; padding: 7px 14px; border-radius: 8px; font-size: 13px; color: var(--text-secondary); cursor: pointer;
+    background: var(--bg-card); box-shadow: var(--card-shadow); border: 1px solid transparent; min-height: 34px;
+    transition: background-color 160ms cubic-bezier(0.23, 1, 0.32, 1), color 160ms cubic-bezier(0.23, 1, 0.32, 1), transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .seg a.active, .seg button[aria-pressed="true"], .seg a[aria-current="page"] { background: #3b4ecb; color: #fff; font-weight: 700; }
+  .seg a:active, .seg button:active, .opt-toggle:active { transform: scale(0.97); }
+  @media (hover: hover) and (pointer: fine) { .seg a:not(.active):not([aria-current]):hover, .seg button[aria-pressed="false"]:hover, .opt-toggle:hover { background: var(--row-hover); } }
+  .subnav { margin-bottom: 12px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-bottom: 10px; }
+  .controls .grow { flex: 1 1 160px; min-width: 0; }
+  .controls.row-find { flex-wrap: nowrap; }
+  .field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+  .field select, .field input { font: inherit; font-size: 13px; color: var(--text-primary); background: var(--bg-card); border: 1px solid var(--border-input); border-radius: 8px; padding: 6px 10px; min-height: 34px; }
+  .field input { width: 100%; min-width: 0; }
+  .opt-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+  .opt-toggle .box { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid var(--text-faint); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1; color: #fff; }
+  .opt-toggle[aria-pressed="true"] .box { background: #3b4ecb; border-color: #3b4ecb; }
+  .chips { margin-bottom: 12px; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; display: flex; max-width: 100%; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chips button { flex: 0 0 auto; white-space: nowrap; }
+
+  .status-line { font-size: 12px; color: var(--text-muted); margin-bottom: 12px; display: flex; align-items: flex-start; gap: 6px; line-height: 1.5; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; margin-top: 6px; }
+  .dot.ok { background: #03c75a; } .dot.warn { background: #f5a300; } .dot.bad { background: #e5484d; }
+  .banner { border-radius: 10px; padding: 10px 14px; font-size: 13px; line-height: 1.5; margin-bottom: 14px; }
+  .banner.warn { background: var(--warn-bg); color: var(--warn-text); }
+  .banner.bad { background: var(--bad-bg); color: var(--bad-text); }
+  [hidden] { display: none !important; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .card { background: var(--bg-card); border-radius: 12px; padding: 14px 16px; box-shadow: var(--card-shadow); min-width: 0; }
+  .card-label { font-size: 12px; color: var(--text-muted); margin-bottom: 6px; }
+  .card-value { font-size: 24px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .card-value .unit { font-size: 13px; font-weight: 600; margin-left: 2px; color: var(--text-secondary); }
+  .card.good .card-value { color: var(--c-green-text); }
+  .card.drop .card-value { color: var(--c-orange); }
+  .card-sub { font-size: 11px; color: var(--text-muted); margin-top: 6px; line-height: 1.45; }
+  .change-badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; line-height: 1.4; margin-top: 8px; }
+  .change-badge .vs { font-weight: 500; opacity: 0.85; margin-right: 4px; }
+  .change-badge.up { background: var(--up-bg); color: var(--up-text); }
+  .change-badge.down { background: var(--down-bg); color: var(--down-text); }
+  .change-badge.flat { background: var(--table-header-bg); color: var(--text-muted); }
+
+  .section { margin-bottom: 18px; }
+  .attn { background: var(--bg-card); border-radius: 12px; padding: 12px 14px; box-shadow: var(--card-shadow); margin-bottom: 18px; }
+  .attn h2 { margin-bottom: 6px; }
+  .attn p { margin: 0; font-size: 13px; color: var(--text-secondary); line-height: 1.5; }
+  .attn ul { list-style: none; margin: 0; padding: 0; }
+  .attn li + li { border-top: 1px solid var(--border-light); }
+  .attn button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 2px; background: none; border: 0; font: inherit; font-size: 13px; color: inherit; text-align: left; cursor: pointer; border-radius: 8px; }
+  .attn .a-kw { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+  .attn .a-mv { flex: 0 0 auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  @media (hover: hover) and (pointer: fine) { .attn button:hover { background: var(--row-hover); } }
+
+  .empty { background: var(--bg-card); border-radius: 12px; padding: 28px 18px; text-align: center; color: var(--text-muted); font-size: 14px; box-shadow: var(--card-shadow); margin-bottom: 18px; line-height: 1.6; }
+
+  .table-wrap { background: var(--bg-card); border-radius: 12px; box-shadow: var(--card-shadow); overflow: hidden; }
+  table.rk-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .rk-table col.c-rk { width: 58px; } .rk-table col.c-dl { width: 66px; } .rk-table col.c-sp { width: 74px; }
+  .rk-table th, .rk-table td { padding: 6px 8px; border-bottom: 1px solid var(--border-light); font-size: 13px; vertical-align: middle; }
+  .rk-table thead th { background: var(--table-header-bg); color: var(--text-secondary); font-weight: 600; text-align: right; font-size: 12px; padding: 8px; }
+  .rk-table thead th:first-child { text-align: left; }
+  .rk-table td { text-align: right; }
+  .rk-table tbody th[scope="row"] { text-align: left; font-weight: 400; padding: 0 6px 0 10px; }
+  .rk-table tr.gh th { text-align: left; background: var(--table-header-bg); color: var(--text-secondary); font-size: 12px; font-weight: 700; padding: 7px 10px; }
+  .rk-table tr.row { cursor: pointer; }
+  @media (hover: hover) and (pointer: fine) { .rk-table tr.row:hover { background: var(--row-hover); } }
+  .rk-table tr.row.open { background: var(--row-hover); }
+  .rk-table tr.row.open th[scope="row"], tr.detail:not([hidden]) > td { box-shadow: inset 3px 0 0 var(--c-blue); }
+  .rk-table tr.row.flash { animation: flash 1.2s ease-out; }
+  @keyframes flash { from { background: var(--warn-bg); } to { background: transparent; } }
+  .row-btn { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; width: 100%; min-height: 52px; padding: 6px 0; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; min-width: 0; }
+  .kw { font-weight: 700; font-size: 13.5px; overflow-wrap: anywhere; line-height: 1.35; }
+  .badge-main { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: var(--good-bg-soft); color: var(--c-green-text); margin-left: 5px; vertical-align: 1px; }
+  .pn { display: block; max-width: 100%; font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gtag { display: inline-block; font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--table-header-bg); color: var(--text-muted); width: fit-content; }
+  .rk { display: inline-flex; align-items: baseline; justify-content: center; gap: 1px; min-width: 46px; padding: 3px 7px; border-radius: 8px; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .rk small { font-size: 10.5px; font-weight: 600; }
+  .rk.t1 { background: var(--good-bg); color: var(--c-green-text); }
+  .rk.t2 { background: var(--good-bg-soft); color: var(--c-green-text); }
+  .rk.t3 { background: var(--table-header-bg); color: var(--text-primary); }
+  .rk.t4 { background: var(--warn-bg); color: var(--warn-text); }
+  .rk.t5 { background: var(--bad-bg); color: var(--bad-text); font-size: 12px; }
+  .rk.t0 { color: var(--text-faint); font-weight: 500; font-size: 12px; }
+  .dl { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.3; }
+  .dl.up { color: var(--up-text); } .dl.down { color: var(--down-text); } .dl.flat { color: var(--text-faint); font-weight: 500; }
+  svg.sp { display: block; margin-left: auto; overflow: visible; }
+  .sp path { fill: none; stroke: var(--c-blue); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+  .sp .sp-last { fill: var(--c-blue); }
+  .sp .sp-out { fill: var(--c-red); }
+  .muted { color: var(--text-faint); }
+
+  tr.detail > td { padding: 12px 12px 14px; text-align: left; background: var(--bg-card); }
+  .d-wrap { animation: fade-in 180ms cubic-bezier(0.23, 1, 0.32, 1); }
+  @keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .d-head { font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin-bottom: 8px; overflow-wrap: anywhere; }
+  .d-head b { color: var(--text-primary); }
+  .chart-wrap { position: relative; height: 230px; }
+  .d-note { font-size: 11px; color: var(--text-muted); margin-top: 8px; line-height: 1.5; }
+  .others { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 2px; }
+  .others button { font: inherit; font-size: 12px; min-height: 36px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border-input); background: var(--bg-card); color: var(--text-secondary); cursor: pointer; }
+  .others button b { margin-left: 4px; color: var(--text-primary); }
+  .d-h3 { font-size: 13px; margin: 14px 0 6px; }
+  .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border-light); border-radius: 10px; }
+  table.day-table { width: 100%; border-collapse: collapse; }
+  .day-table th, .day-table td { padding: 7px 10px; font-size: 12px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--border-light); font-variant-numeric: tabular-nums; }
+  .day-table th:first-child, .day-table td:first-child { text-align: left; }
+  .day-table thead th { background: var(--table-header-bg); color: var(--text-secondary); font-weight: 600; }
+  .day-table tbody th { font-weight: 400; }
+  .day-table tr:last-child th, .day-table tr:last-child td { border-bottom: 0; }
+
+  details.about { background: var(--bg-card); border-radius: 12px; padding: 12px 16px; box-shadow: var(--card-shadow); margin-bottom: 18px; font-size: 13px; line-height: 1.65; color: var(--text-secondary); }
+  details.about summary { cursor: pointer; font-weight: 700; color: var(--text-primary); }
+  details.about ul { margin: 8px 0 4px; padding-left: 18px; }
+  details.about li { margin-bottom: 4px; }
+
+  .top-tab-bar { position: sticky; top: 0; z-index: 950; display: flex; background: var(--nav-bg); border-bottom: 1px solid var(--border-light);
+    box-shadow: 0 2px 10px rgba(0,0,0,0.08); padding: calc(6px + env(safe-area-inset-top, 0px)) 4px 6px 4px; margin: -24px -24px 20px -24px; }
+  [data-theme="dark"] .top-tab-bar { box-shadow: 0 2px 10px rgba(0,0,0,0.35); }
+  .top-tab-bar a { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 6px 2px; margin: 0 2px;
+    border-radius: 10px; text-decoration: none; color: var(--text-muted); font-size: 11px; font-weight: 600; }
+  .top-tab-bar a .tab-icon { font-size: 18px; line-height: 1; }
+  .top-tab-bar a.active { color: #03c75a; background: rgba(3,199,90,0.1); }
+  [data-theme="dark"] .top-tab-bar a.active { color: #4ade80; background: rgba(3,199,90,0.18); }
+
+  .theme-toggle-wrap { position: fixed; left: 16px; bottom: 16px; z-index: 900; }
+  .theme-toggle { display: inline-flex; align-items: center; width: 56px; height: 30px; border-radius: 999px; background: var(--bg-card); box-shadow: var(--card-shadow);
+    border: 1px solid var(--border-input); cursor: pointer; padding: 3px; }
+  .theme-toggle-knob { width: 22px; height: 22px; border-radius: 50%; background: #3b4ecb; display: flex; align-items: center; justify-content: center; color: white; font-size: 12px;
+    transition: transform 0.2s ease; transform: translateX(0); }
+  [data-theme="dark"] .theme-toggle-knob { transform: translateX(26px); background: #5b6ee8; }
+
+  @media (pointer: coarse) { .seg a, .seg button, .opt-toggle, .field select, .field input { min-height: 40px; } }
+  @media (max-width: 640px) {
+    body { padding: 12px; }
+    .top-tab-bar { margin: -12px -12px 16px -12px; }
+    .cards { gap: 10px; }
+    .card { padding: 12px 12px; }
+    .card-value { font-size: 20px; }
+    .chart-wrap { height: 210px; }
+    .seg a, .seg button, .opt-toggle { padding: 6px 10px; font-size: 12px; }
+    .rk-table th, .rk-table td { padding: 6px 4px; }
+    .rk-table tbody th[scope="row"] { padding-left: 8px; }
+    .rk-table thead th { padding: 8px 4px; }
+    .rk { min-width: 40px; padding: 3px 4px; font-size: 13.5px; }
+    .rk-table col.c-rk { width: 50px; } .rk-table col.c-dl { width: 56px; } .rk-table col.c-sp { width: 62px; }
+    .kw { font-size: 13px; }
+    .dl { font-size: 11.5px; }
+    svg.sp { width: 56px; }
+    .controls .grow { flex-basis: 100%; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .seg a, .seg button, .opt-toggle, .theme-toggle-knob { transition: none; }
+    .seg a:active, .seg button:active, .opt-toggle:active { transform: none; }
+    .d-wrap, .rk-table tr.row.flash { animation: none; }
+  }
+</style>
+</head>
+<body>
+  <div class="top-tab-bar">
+    <a href="/today"><span class="tab-icon" aria-hidden="true">🏠</span>오늘 기준</a>
+    <a href="/recent"><span class="tab-icon" aria-hidden="true">⏱️</span>최근 30분</a>
+    <a href="/summary"><span class="tab-icon" aria-hidden="true">📈</span>요약</a>
+    <a href="/sales-stats"><span class="tab-icon" aria-hidden="true">📊</span>판매량 통계</a>
+    <a href="/ads" class="active" aria-current="page"><span class="tab-icon" aria-hidden="true">📣</span>광고·순위</a>
+  </div>
+
+  <h1>키워드 순위</h1>
+  <nav class="seg subnav" aria-label="광고와 순위 화면 전환">
+    <a href="/ads">광고 지표</a>
+    <a href="/rank" aria-current="page">키워드 순위</a>
+  </nav>
+
+  <div class="controls">
+    <div class="seg" id="rangeSeg" role="group" aria-label="그래프 기간">
+      <button type="button" data-range="1" aria-pressed="false">하루</button>
+      <button type="button" data-range="3" aria-pressed="false">3일</button>
+      <button type="button" data-range="7" aria-pressed="false">7일</button>
+      <button type="button" data-range="30" aria-pressed="false">30일</button>
+    </div>
+    <button type="button" class="opt-toggle" id="mainToggle" aria-pressed="false" title="서비스에서 '대표'로 표시한 키워드만 보기">
+      <span class="box" aria-hidden="true"></span>대표 키워드만
+    </button>
+  </div>
+  <div class="controls row-find">
+    <label class="field grow"><span class="sr">키워드 검색</span><input type="search" id="q" name="q" autocomplete="off" spellcheck="false" placeholder="예: 폴드8…"></label>
+    <label class="field"><span class="sr">정렬</span>
+      <select id="sort" name="sort" aria-label="정렬">
+        <option value="default">서비스 순서</option>
+        <option value="rank">순위 높은 순</option>
+        <option value="worst">순위 낮은 순</option>
+        <option value="drop">어제보다 많이 떨어진 순</option>
+        <option value="rise">어제보다 많이 오른 순</option>
+      </select>
+    </label>
+  </div>
+  <div class="seg chips" id="chips" role="group" aria-label="상품 그룹"></div>
+
+  <div class="status-line" id="statusLine" aria-live="polite"><span class="dot"></span><span>불러오는 중…</span></div>
+  <div class="banner" id="banner" role="status" hidden></div>
+
+  <div class="cards" id="cards" aria-label="핵심 숫자" hidden></div>
+  <div class="attn" id="attn" hidden></div>
+  <div id="emptyBox" class="empty" hidden></div>
+
+  <div class="section" id="listSection" hidden>
+    <h2 id="listTitle">키워드별 순위</h2>
+    <div class="table-wrap">
+      <table class="rk-table" id="rkTable">
+        <colgroup><col><col class="c-rk"><col class="c-dl"><col class="c-sp"></colgroup>
+        <thead><tr><th scope="col">키워드</th><th scope="col">현재</th><th scope="col">어제 대비</th><th scope="col">추이</th></tr></thead>
+        <tbody id="rkBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <details class="about" id="about">
+    <summary>숫자는 이렇게 만들었습니다</summary>
+    <ul>
+      <li><b>순위</b>는 순위 추적 서비스가 매시간 재는 <b>일반순위(광고 제외)</b>입니다. 같은 상품이 여러 키워드로 추적되면 키워드마다 따로 보여 줍니다.</li>
+      <li><b>200위 밖</b>은 200위 안에서 찾지 못했다는 뜻이고, <b>측정 없음</b>은 그 시각에 서비스가 값을 주지 않았다는 뜻입니다(0위나 권외와 다릅니다).</li>
+      <li><b>어제 대비</b>는 가장 최근 측정 시각과 24시간 전 같은 시각을 비교합니다. 순위 숫자가 작아지면 상승(▲), 커지면 하락(▼)입니다. 그 시각이 비어 있으면 앞뒤 1시간 안의 값을 씁니다.</li>
+      <li><b>주의 키워드</b>는 어제 같은 시각보다 5계단 이상 떨어졌거나, 10위 안에 있다가 밖으로 나간 키워드입니다.</li>
+      <li>순위 서비스는 표에 최근 6~7일치만 담아 줍니다. 그래서 수집기가 매시 20분에 받아 쌓아 두며, 기록은 수집을 시작한 때부터 이어집니다.</li>
+      <li>펼친 행의 <b>주문·결제금액</b>은 대시보드 주문 데이터(취소·반품 제외), <b>광고 노출·클릭·광고비</b>는 이 상품에 연결된 쇼핑검색광고 소재의 일별 합계입니다. 둘 다 키워드가 아니라 <b>상품 전체</b>의 숫자라서 같은 상품의 다른 키워드 효과가 섞여 있고, 순위와 겹쳐 보는 참고용입니다.</li>
+      <li>이 화면은 읽기만 합니다. 순위 서비스나 광고 설정을 바꾸지 않습니다.</li>
+    </ul>
+  </details>
+
+  <div class="theme-toggle-wrap">
+    <button type="button" class="theme-toggle" id="themeToggleBtn" aria-label="라이트/다크 모드 전환" title="라이트/다크 모드 전환">
+      <span class="theme-toggle-knob" id="themeToggleKnob">&#9728;</span>
+    </button>
+  </div>
+  <script>
+    (function () {
+      const btn = document.getElementById('themeToggleBtn');
+      const knob = document.getElementById('themeToggleKnob');
+      if (!btn || !knob) return;
+      knob.innerHTML = document.documentElement.getAttribute('data-theme') === 'dark' ? '&#9789;' : '&#9728;';
+      btn.addEventListener('click', function () {
+        const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        localStorage.setItem('theme', next);
+        document.documentElement.setAttribute('data-theme', next);
+        location.reload();   // 차트 색은 만들 때 정해지므로 새 테마로 다시 그림
+      });
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function (e) {
+        if (!localStorage.getItem('theme')) {
+          document.documentElement.setAttribute('data-theme', e.matches ? 'dark' : 'light');
+          location.reload();
+        }
+      });
+    })();
+  </script>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script>
+  (function () {
+    'use strict';
+    var DAYS = ['1', '3', '7', '30'];
+    var SORTS = ['default', 'rank', 'worst', 'drop', 'rise'];
+    var params = new URLSearchParams(location.search);
+    var state = {
+      days: DAYS.indexOf(params.get('range')) >= 0 ? params.get('range') : '7',
+      group: params.get('group') || '',
+      main: params.get('main') === '1',
+      sort: SORTS.indexOf(params.get('sort')) >= 0 ? params.get('sort') : 'default',
+      q: params.get('q') || '',
+      open: parseInt(params.get('open'), 10) || 0
+    };
+    var REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var DATA = null, chart = null, loadedAt = 0, detailSeq = 0;
+
+    function $(id) { return document.getElementById(id); }
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]; }); }
+    function fmtInt(n) { return (n == null) ? '-' : Math.round(n).toLocaleString('ko-KR'); }
+    function won(n) { return (n == null) ? '-' : Math.round(n).toLocaleString('ko-KR') + '원'; }
+    function colors() {
+      var dark = document.documentElement.getAttribute('data-theme') === 'dark';
+      var cs = getComputedStyle(document.documentElement);
+      function v(n) { return cs.getPropertyValue(n).trim(); }
+      return { tick: dark ? '#b8b8c4' : '#666666', grid: dark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.08)', blue: v('--c-blue'), red: v('--c-red'), card: v('--bg-card') };
+    }
+    function shortTs(ts) {   // '2026-12-18 13:00' -> '12/18 13시'
+      var m = /^\d{4}-(\d{2})-(\d{2}) (\d{2}):/.exec(ts || '');
+      return m ? (parseInt(m[1], 10) + '/' + parseInt(m[2], 10) + ' ' + parseInt(m[3], 10) + '시') : '-';
+    }
+    function shortDate(d) { var m = /^\d{4}-(\d{2})-(\d{2})$/.exec(d || ''); return m ? (parseInt(m[1], 10) + '/' + parseInt(m[2], 10)) : d; }
+
+    // ---- 주소에 상태 기록 (새로고침·공유해도 같은 화면)
+    function syncUrl() {
+      var p = new URLSearchParams();
+      if (state.days !== '7') p.set('range', state.days);
+      if (state.group) p.set('group', state.group);
+      if (state.main) p.set('main', '1');
+      if (state.sort !== 'default') p.set('sort', state.sort);
+      if (state.q) p.set('q', state.q);
+      if (state.open) p.set('open', String(state.open));
+      var qs = p.toString();
+      try { history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '')); } catch (e) {}
+    }
+
+    // ---- 순위 값 다루기
+    function eff(c) { return c == null ? null : (c.o ? 201 : c.r); }          // 권외는 201위로 취급해 비교
+    function moved(row) {                                                       // 양수 = 어제보다 좋아짐
+      var c = eff(row.cur), p = eff(row.d24);
+      return (c == null || p == null) ? null : p - c;
+    }
+    function tier(c) {
+      if (c == null) return 't0';
+      if (c.o) return 't5';
+      if (c.r <= 3) return 't1';
+      if (c.r <= 10) return 't2';
+      if (c.r <= 40) return 't3';
+      return 't4';
+    }
+    function rankPill(c) {
+      if (c == null) return '<span class="rk t0">측정 없음</span>';
+      if (c.o) return '<span class="rk t5">200위 밖</span>';
+      return '<span class="rk ' + tier(c) + '">' + c.r + '<small>위</small></span>';
+    }
+    function deltaInfo(row) {
+      var c = row.cur, p = row.d24;
+      if (!c || !p) return { t: '-', cls: 'flat', label: '비교할 어제 값 없음' };
+      if (c.o && p.o) return { t: '권외 유지', cls: 'flat', label: '200위 밖 유지' };
+      if (!c.o && p.o) return { t: '▲ 권외탈출', cls: 'up', label: '200위 밖에서 ' + c.r + '위로 상승' };
+      if (c.o && !p.o) return { t: '▼ 권외', cls: 'down', label: p.r + '위에서 200위 밖으로 하락' };
+      var d = p.r - c.r;
+      if (d > 0) return { t: '▲ ' + d, cls: 'up', label: d + '계단 상승' };
+      if (d < 0) return { t: '▼ ' + (-d), cls: 'down', label: (-d) + '계단 하락' };
+      return { t: '유지', cls: 'flat', label: '어제와 같은 순위' };
+    }
+
+    // ---- 작은 추이 그래프 (표 안)
+    function spark(row) {
+      var s = row.spark || [], n = s.length, W = 64, H = 22, pad = 3, i, v;
+      var nums = s.filter(function (x) { return x > 0; });
+      var outs = s.some(function (x) { return x < 0; });
+      if (!nums.length && !outs) return '<span class="muted">-</span>';
+      var lo = nums.length ? Math.min.apply(null, nums) : 1, hi = nums.length ? Math.max.apply(null, nums) : 1;
+      var span = Math.max(hi - lo, 4), off = (span - (hi - lo)) / 2;      // 최소 4계단 폭으로 그려서, 1위↔2위 같은 작은 변동이 크게 보이지 않게 하고 가운데에 놓음
+      function X(k) { return n > 1 ? pad + k * (W - 2 * pad) / (n - 1) : W / 2; }
+      function Y(val) { return pad + (val - lo + off) / span * (H - 2 * pad); }
+      var path = '', pen = false, circles = '', lastI = -1;
+      for (i = 0; i < n; i++) {
+        v = s[i];
+        if (v > 0) { path += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; lastI = i; }
+        else { pen = false; if (v < 0) circles += '<circle class="sp-out" cx="' + X(i).toFixed(1) + '" cy="' + (H - pad) + '" r="1.8"/>'; }
+      }
+      var lastDot = lastI >= 0 ? '<circle class="sp-last" cx="' + X(lastI).toFixed(1) + '" cy="' + Y(s[lastI]).toFixed(1) + '" r="2"/>' : '';
+      var label = '기간 내 ' + (row.best != null ? ('최고 ' + row.best + '위, 최저 ' + row.worst + '위') : '순위 없음') + (row.out_n ? ', 200위 밖 ' + row.out_n + '시간' : '');
+      return '<svg class="sp" viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="' + esc(label) + '"><path d="' + path + '"/>' + circles + lastDot + '</svg>';
+    }
+
+    // ---- 목록 걸러내기·정렬
+    function filteredRows() {
+      var q = state.q.trim().toLowerCase();
+      var rows = (DATA.rows || []).filter(function (r) {
+        if (state.group && r.grp !== state.group) return false;
+        if (state.main && !r.main) return false;
+        if (q && (r.keyword + ' ' + r.name).toLowerCase().indexOf(q) < 0) return false;
+        return true;
+      });
+      var by = state.sort;
+      if (by === 'default') return rows;
+      var key = function (r) { var e = eff(r.cur); return e == null ? 9999 : e; };
+      var keyDesc = function (r) { var e = eff(r.cur); return e == null ? -1 : e; };
+      rows = rows.slice();
+      rows.sort(function (a, b) {
+        if (by === 'rank') return key(a) - key(b) || a.ord - b.ord;
+        if (by === 'worst') return keyDesc(b) - keyDesc(a) || a.ord - b.ord;
+        var da = moved(a), db = moved(b);
+        if (by === 'drop') return (da == null ? 9999 : da) - (db == null ? 9999 : db) || a.ord - b.ord;   // 가장 음수(많이 떨어짐)가 위
+        return (db == null ? -9999 : db) - (da == null ? -9999 : da) || a.ord - b.ord;                    // 가장 양수(많이 오름)가 위
+      });
+      return rows;
+    }
+
+    // ---- 상단 상태·배너
+    function renderStatus() {
+      var col = DATA.collector || {}, meta = DATA.meta || {};
+      var txt;
+      if (DATA.newest) {
+        txt = '가장 최근 측정 ' + shortTs(DATA.newest) + '. 추적 키워드 ' + meta.tracked + '개. 기록은 ' + shortTs(DATA.first) + '부터 ' + fmtSpan(meta.hours_have) + ' 쌓였습니다.';
+      } else {
+        txt = '아직 쌓인 순위가 없습니다.';
+      }
+      $('statusLine').innerHTML = '<span class="dot ' + esc(col.level || '') + '"></span><span>' + esc(txt) + '</span>';
+      var b = $('banner');
+      if (col.message) { b.className = 'banner ' + (col.level === 'bad' ? 'bad' : 'warn'); b.textContent = col.message; b.hidden = false; }
+      else { b.hidden = true; }
+    }
+    function fmtSpan(h) {
+      if (!h) return '';
+      var d = Math.floor(h / 24), r = h % 24;
+      return d ? (d + '일 ' + r + '시간') : (r + '시간');
+    }
+
+    // ---- 핵심 숫자 4장 (현재 걸러진 키워드 기준)
+    function badge(cur, prev, unit) {
+      var d = cur - prev, cls = d > 0 ? 'up' : (d < 0 ? 'down' : 'flat');
+      var txt = d === 0 ? '변동 없음' : ((d > 0 ? '+' : '') + d + unit);
+      return '<span class="change-badge ' + cls + '"><span class="vs">어제 같은 시각</span>' + txt + '</span>';
+    }
+    function renderCards(rows) {
+      var total = rows.length;
+      function cnt(sel, field) { return rows.filter(function (r) { var c = r[field]; return c && !c.o && c.r != null && sel(c.r); }).length; }
+      var t3 = cnt(function (x) { return x <= 3; }, 'cur'), t3p = cnt(function (x) { return x <= 3; }, 'd24');
+      var t10 = cnt(function (x) { return x <= 10; }, 'cur'), t10p = cnt(function (x) { return x <= 10; }, 'd24');
+      var withPrev = rows.filter(function (r) { return r.d24; }).length;
+      var down = 0, up = 0, same = 0, big = 0, outN = 0, noneN = 0;
+      rows.forEach(function (r) {
+        var m = moved(r);
+        if (m != null) { if (m < 0) { down++; if (m <= -5) big++; } else if (m > 0) up++; else same++; }
+        if (r.cur == null) noneN++; else if (r.cur.o) outN++;
+      });
+      var html = '';
+      html += '<div class="card good"><div class="card-label">3위 안</div><div class="card-value">' + t3 + '<span class="unit">/ ' + total + '개</span></div>' + (withPrev ? badge(t3, t3p, '개') : '') + '</div>';
+      html += '<div class="card good"><div class="card-label">10위 안</div><div class="card-value">' + t10 + '<span class="unit">/ ' + total + '개</span></div>' + (withPrev ? badge(t10, t10p, '개') : '') + '</div>';
+      html += '<div class="card drop"><div class="card-label">어제보다 떨어진 키워드</div><div class="card-value">' + down + '<span class="unit">개</span></div><div class="card-sub">5계단 이상 ' + big + '개. 오른 키워드 ' + up + '개, 그대로 ' + same + '개</div></div>';
+      html += '<div class="card"><div class="card-label">200위 밖·측정 없음</div><div class="card-value">' + (outN + noneN) + '<span class="unit">개</span></div><div class="card-sub">200위 밖 ' + outN + '개, 측정 없음 ' + noneN + '개</div></div>';
+      var el = $('cards'); el.innerHTML = html; el.hidden = !total;
+    }
+
+    // ---- 주의 키워드
+    function renderAttention(rows) {
+      var flagged = rows.map(function (r) {
+        var m = moved(r), c = eff(r.cur), p = eff(r.d24);
+        var out10 = (p != null && p <= 10 && c != null && c > 10);
+        return { r: r, m: m, flag: m != null && (m <= -5 || out10) };
+      }).filter(function (x) { return x.flag; }).sort(function (a, b) { return a.m - b.m; });
+      var el = $('attn');
+      if (!rows.length) { el.hidden = true; return; }
+      var h = '<h2>주의가 필요한 키워드</h2>';
+      if (!flagged.length) {
+        h += '<p>어제 같은 시각보다 5계단 이상 떨어졌거나 10위 밖으로 나간 키워드는 없습니다.</p>';
+      } else {
+        h += '<ul>';
+        flagged.slice(0, 6).forEach(function (x) {
+          var r = x.r, d = deltaInfo(r);
+          var from = r.d24.o ? '200위 밖' : r.d24.r + '위', to = r.cur.o ? '200위 밖' : r.cur.r + '위';
+          h += '<li><button type="button" data-open="' + r.id + '"><span class="a-kw">' + esc(r.keyword) + '</span><span class="a-mv">' + esc(from) + ' → ' + esc(to) + '</span>'
+             + '<span class="dl ' + d.cls + '" aria-label="' + esc(d.label) + '">' + esc(d.t) + '</span></button></li>';
+        });
+        h += '</ul>';
+        if (flagged.length > 6) h += '<p class="d-note">그 밖에 ' + (flagged.length - 6) + '개 키워드가 더 있습니다. 정렬을 \'어제보다 많이 떨어진 순\'으로 바꿔 보세요.</p>';
+      }
+      el.innerHTML = h; el.hidden = false;
+    }
+
+    // ---- 그룹 칩
+    function renderChips() {
+      var groups = DATA.groups || [], total = (DATA.rows || []).length;
+      var h = '<button type="button" data-group="" aria-pressed="' + (state.group === '' ? 'true' : 'false') + '">전체 ' + total + '</button>';
+      groups.forEach(function (g) {
+        h += '<button type="button" data-group="' + esc(g.name) + '" aria-pressed="' + (state.group === g.name ? 'true' : 'false') + '">' + esc(g.name) + ' ' + g.count + '</button>';
+      });
+      var el = $('chips'); el.innerHTML = h; el.hidden = groups.length < 2;
+    }
+
+    // ---- 표
+    function rowHtml(r, flat) {
+      var d = deltaInfo(r), isOpen = state.open === r.id;
+      var h = '<tr class="row' + (isOpen ? ' open' : '') + '" data-id="' + r.id + '">'
+        + '<th scope="row"><button type="button" class="row-btn" aria-expanded="' + isOpen + '" aria-controls="d' + r.id + '">'
+        + '<span class="kw">' + esc(r.keyword) + (r.main ? '<span class="badge-main">대표</span>' : '') + '</span>'
+        + (flat ? '<span class="gtag">' + esc(r.grp) + '</span>' : '')
+        + '<span class="pn" title="' + esc(r.name) + '">' + esc(r.name) + '</span></button></th>'
+        + '<td>' + rankPill(r.cur) + '</td>'
+        + '<td class="dl ' + d.cls + '" aria-label="' + esc(d.label) + '">' + esc(d.t) + '</td>'
+        + '<td>' + spark(r) + '</td></tr>';
+      h += '<tr class="detail" id="d' + r.id + '"' + (isOpen ? '' : ' hidden') + '><td colspan="4"><div class="d-body" data-for="' + r.id + '"></div></td></tr>';
+      return h;
+    }
+    function renderTable() {
+      var rows = filteredRows(), body = $('rkBody'), h = '', flat = state.sort !== 'default';
+      if (!rows.length) {
+        body.innerHTML = '';
+        var eb = $('emptyBox'); eb.textContent = '조건에 맞는 키워드가 없습니다. 그룹·검색어·\'대표 키워드만\' 설정을 확인해 주세요.'; eb.hidden = false;
+        $('listSection').hidden = true;
+        renderCards([]); renderAttention([]);
+        return;
+      }
+      $('emptyBox').hidden = true; $('listSection').hidden = false;
+      if (flat) {
+        rows.forEach(function (r) { h += rowHtml(r, true); });
+      } else {
+        var last = null;
+        rows.forEach(function (r) {
+          if (r.grp !== last) { last = r.grp; var c = rows.filter(function (x) { return x.grp === r.grp; }).length; h += '<tr class="gh"><th colspan="4" scope="rowgroup">' + esc(r.grp) + ' (' + c + ')</th></tr>'; }
+          h += rowHtml(r, false);
+        });
+      }
+      body.innerHTML = h;
+      $('listTitle').textContent = '키워드별 순위 (' + rows.length + '개)';
+      renderCards(rows); renderAttention(rows);
+      if (state.open && !rows.some(function (r) { return r.id === state.open; })) { state.open = 0; syncUrl(); }
+      else if (state.open) { loadDetail(state.open); }
+    }
+
+    // ---- 펼친 행: 시간별 그래프 + 일별 숫자
+    function destroyChart() { if (chart) { try { chart.destroy(); } catch (e) {} chart = null; } }
+    function toggleRow(id, forceOpen) {
+      var wasOpen = state.open === id;
+      if (wasOpen && !forceOpen) { closeRow(); return; }
+      closeRow(true);
+      state.open = id; syncUrl();
+      var tr = document.querySelector('tr.row[data-id="' + id + '"]');
+      if (!tr) return;
+      tr.classList.add('open');
+      tr.querySelector('.row-btn').setAttribute('aria-expanded', 'true');
+      var d = $('d' + id); if (d) d.hidden = false;
+      loadDetail(id);
+    }
+    function closeRow(keepState) {
+      destroyChart();
+      Array.prototype.forEach.call(document.querySelectorAll('tr.row.open'), function (tr) {
+        tr.classList.remove('open'); tr.querySelector('.row-btn').setAttribute('aria-expanded', 'false');
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('tr.detail'), function (tr) { tr.hidden = true; var b = tr.querySelector('.d-body'); if (b) b.innerHTML = ''; });
+      if (!keepState) { state.open = 0; syncUrl(); }
+    }
+    function loadDetail(id) {
+      var box = document.querySelector('.d-body[data-for="' + id + '"]');
+      if (!box) return;
+      var seq = ++detailSeq;
+      box.innerHTML = '<p class="d-note" role="status">불러오는 중…</p>';
+      fetch('/api/rank/detail?id=' + id + '&range=' + state.days, { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+        .then(function (d) { if (seq !== detailSeq || state.open !== id) return; renderDetail(box, d); })
+        .catch(function () { if (seq !== detailSeq) return; box.innerHTML = '<p class="d-note" role="alert">상세 숫자를 불러오지 못했습니다. 잠시 뒤 다시 눌러 주세요.</p>'; });
+    }
+    function plainRank(c) { return c == null ? '측정 없음' : (c.o ? '200위 밖' : c.r + '위'); }
+    function renderDetail(box, d) {
+      var h = '<div class="d-wrap">';
+      h += '<div class="d-head"><b>' + esc(d.keyword) + '</b>, 상품번호 ' + esc(d.product_no) + '<br>' + esc(d.name) + '</div>';
+      h += '<div class="chart-wrap"><canvas id="rkChart" role="img" aria-label="' + esc(d.keyword) + ' 시간별 순위 그래프"></canvas></div>';
+      h += '<div class="d-note" id="rkChartNote"></div>';
+      if (d.others && d.others.length) {
+        h += '<div class="d-h3">같은 상품의 다른 키워드</div><div class="others">';
+        d.others.forEach(function (o) { h += '<button type="button" data-open="' + o.id + '">' + esc(o.keyword) + '<b>' + esc(plainRank(o.cur)) + '</b></button>'; });
+        h += '</div>';
+      }
+      h += '<div class="d-h3">날짜별 순위와 이 상품의 결제·광고</div>' + dayTable(d);
+      h += '<div class="d-note">결제·광고 숫자는 키워드가 아니라 이 상품 전체의 값입니다(같은 상품의 다른 키워드 포함). 주문과 결제금액은 취소·반품을 뺀 값입니다.'
+        + (d.ad ? ' 광고 숫자는 날짜가 끝난 뒤 새벽에 채워지므로 오늘 칸은 비어 있을 수 있습니다.' : (d.orders_ok ? ' 이 상품에 연결된 쇼핑검색광고 소재는 찾지 못해 광고 숫자는 표시하지 않았습니다.' : '')) + '</div>';
+      h += '</div>';
+      box.innerHTML = h;
+      drawChart(d);
+    }
+    function dayTable(d) {
+      var hasAd = !!d.ad, hasOrd = d.orders_ok;
+      var h = '<div class="table-scroll"><table class="day-table"><thead><tr><th scope="col">날짜</th><th scope="col">평균 순위</th><th scope="col">최고~최저</th>';
+      if (hasOrd) h += '<th scope="col">주문</th><th scope="col">결제금액</th>';
+      if (hasAd) h += '<th scope="col">광고 노출</th><th scope="col">광고 클릭</th><th scope="col">광고비</th>';
+      h += '</tr></thead><tbody>';
+      d.daily.slice().reverse().forEach(function (x) {
+        var avg = x.avg != null ? x.avg.toFixed(1) + '위' : (x.out_n ? '200위 밖' : '-');
+        var rng = x.best != null ? (x.best === x.worst ? x.best + '위' : x.best + '~' + x.worst + '위') : '-';
+        if (x.out_n && x.best != null) rng += ' (밖 ' + x.out_n + '시간)';
+        h += '<tr><th scope="row">' + shortDate(x.date) + '</th><td>' + avg + '</td><td>' + rng + '</td>';
+        if (hasOrd) h += '<td>' + fmtInt(x.orders) + '건</td><td>' + won(x.revenue) + '</td>';
+        if (hasAd) h += '<td>' + fmtInt(x.imp) + '</td><td>' + fmtInt(x.clk) + '</td><td>' + won(x.cost) + '</td>';
+        h += '</tr>';
+      });
+      return h + '</tbody></table></div>';
+    }
+    function niceStep(span, maxTicks) {
+      var steps = [1, 2, 5, 10, 20, 25, 50, 100];
+      for (var i = 0; i < steps.length; i++) if (span / steps[i] <= maxTicks) return steps[i];
+      return 100;
+    }
+    function drawChart(d) {
+      var note = $('rkChartNote'), canvas = $('rkChart');
+      if (typeof Chart === 'undefined') { if (note) note.textContent = '그래프 도구를 불러오지 못했습니다. 아래 날짜별 표는 그대로 볼 수 있습니다.'; return; }
+      if (!d.start || !d.newest) { if (note) note.textContent = '표시할 순위 기록이 없습니다.'; return; }
+      // 시간 축을 한 시간 간격으로 채우고, 값이 없는 시각은 비워 둔다(선이 끊김)
+      var labels = [], vals = [], outs = [], map = {}, i, t0 = new Date(d.start.replace(' ', 'T') + ':00'), t1 = new Date(d.newest.replace(' ', 'T') + ':00');
+      d.series.forEach(function (s) { map[s[0]] = s; });
+      var nums = d.series.filter(function (s) { return !s[2] && s[1] != null; }).map(function (s) { return s[1]; });
+      var hasOut = d.series.some(function (s) { return s[2]; });
+      var best = nums.length ? Math.min.apply(null, nums) : 1, worst = nums.length ? Math.max.apply(null, nums) : 1;
+      var pad = Math.max(0.5, (worst - best) * 0.1);
+      var outY = hasOut ? worst + Math.max(3, Math.round((worst - best) * 0.4)) : null;
+      var yMin = Math.max(0.5, best - pad), yMax = (outY != null ? outY : worst) + pad;
+      for (var t = new Date(t0.getTime()); t <= t1; t = new Date(t.getTime() + 3600000)) {
+        var key = t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2) + ' ' + ('0' + t.getHours()).slice(-2) + ':00';
+        var s = map[key];
+        labels.push((t.getMonth() + 1) + '/' + t.getDate() + ' ' + t.getHours() + '시');
+        if (!s) { vals.push(null); outs.push(false); }
+        else if (s[2]) { vals.push(outY); outs.push(true); }
+        else { vals.push(s[1]); outs.push(false); }
+      }
+      if (!nums.length && !hasOut) { if (note) note.textContent = '이 기간에는 측정된 순위가 없습니다.'; return; }
+      var c = colors();
+      destroyChart();
+      var small = vals.length <= 48;
+      chart = new Chart(canvas.getContext('2d'), {
+        type: 'line',
+        data: { labels: labels, datasets: [{ label: '순위', data: vals, borderColor: c.blue, backgroundColor: c.blue, borderWidth: 2, tension: 0, spanGaps: 3,
+          pointRadius: function (ctx) { return outs[ctx.dataIndex] ? 4 : (small ? 2 : 0); }, pointHoverRadius: 5,
+          pointStyle: function (ctx) { return outs[ctx.dataIndex] ? 'triangle' : 'circle'; },
+          pointBackgroundColor: function (ctx) { return outs[ctx.dataIndex] ? c.red : c.blue; },
+          pointBorderColor: function (ctx) { return outs[ctx.dataIndex] ? c.red : c.blue; } }] },
+        options: {
+          responsive: true, maintainAspectRatio: false, animation: REDUCED ? false : { duration: 200 },
+          interaction: { mode: 'index', intersect: false },
+          scales: {
+            y: { reverse: true, min: yMin, max: yMax, grid: { color: c.grid }, ticks: { color: c.tick, precision: 0,
+                callback: function (v) { return (outY != null && Math.abs(v - outY) < 0.01) ? '200위 밖' : v + '위'; } },
+              afterBuildTicks: function (scale) {
+                var lo = Math.max(1, best), hi = Math.max(worst, lo), step = niceStep(Math.max(1, hi - lo), 5);
+                var ticks = [lo], v = Math.ceil((lo + 1) / step) * step;
+                for (; v <= hi; v += step) ticks.push(v);
+                var last = ticks[ticks.length - 1];
+                if (hi > last && hi - last >= step / 2) ticks.push(hi);
+                if (outY != null) ticks.push(outY);
+                var seen = {};
+                scale.ticks = ticks.filter(function (x) { if (seen[x]) return false; seen[x] = 1; return true; }).map(function (x) { return { value: x }; });
+              } },
+            x: { grid: { display: false }, ticks: { color: c.tick, maxRotation: 0, autoSkip: true, maxTicksLimit: 7 } }
+          },
+          plugins: { legend: { display: false },
+            tooltip: { callbacks: { title: function (items) { return items.length ? items[0].label : ''; },
+              label: function (ctx) { return ctx.raw == null ? '측정 없음' : (outs[ctx.dataIndex] ? '200위 밖' : ctx.raw + '위'); } } } }
+        }
+      });
+      if (note) note.textContent = '위쪽일수록 높은 순위입니다. 끊긴 부분은 그 시간에 측정값이 없었다는 뜻이고, 빨간 삼각형은 200위 밖입니다.';
+    }
+
+    // ---- 불러오기
+    function render() {
+      renderStatus(); renderChips();
+      var view = DATA.view;
+      if (view !== 'list') {
+        $('cards').hidden = true; $('attn').hidden = true; $('listSection').hidden = true;
+        var eb = $('emptyBox');
+        eb.textContent = (DATA.collector && DATA.collector.state === 'missing') ? '순위 수집기를 설정하면 이 화면에 키워드별 순위가 나타납니다.' : '쌓인 순위가 아직 없습니다.';
+        eb.hidden = false;
+        return;
+      }
+      destroyChart();
+      renderTable();
+    }
+    function load(initial) {
+      var qs = '/api/rank?range=' + state.days;
+      return fetch(qs, { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+        .then(function (d) {
+          DATA = d; loadedAt = Date.now();
+          if (state.group && (DATA.groups || []).length && !DATA.groups.some(function (g) { return g.name === state.group; })) { state.group = ''; syncUrl(); }   // 없어진 그룹이 주소에 남아 있으면 전체로
+          render();
+          if (initial && state.open) { var tr = document.querySelector('tr.row[data-id="' + state.open + '"]'); if (tr && tr.scrollIntoView) tr.scrollIntoView({ block: 'center' }); }
+        })
+        .catch(function () {
+          if (DATA) return;
+          $('statusLine').innerHTML = '<span class="dot bad"></span><span>순위를 불러오지 못했습니다. 잠시 뒤 새로고침해 주세요.</span>';
+        });
+    }
+
+    // ---- 조작
+    function syncControls() {
+      Array.prototype.forEach.call(document.querySelectorAll('#rangeSeg button'), function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-range') === state.days ? 'true' : 'false'); });
+      var m = $('mainToggle'); m.setAttribute('aria-pressed', state.main ? 'true' : 'false'); m.querySelector('.box').textContent = state.main ? '✓' : '';
+      $('sort').value = state.sort; $('q').value = state.q;
+    }
+    function openFromOutside(id) {
+      var r = (DATA.rows || []).filter(function (x) { return x.id === id; })[0];
+      if (!r) return;
+      // 걸러진 목록에 없으면 조건을 풀어서 보여 준다
+      if ((state.group && r.grp !== state.group) || (state.main && !r.main) || state.q) { state.group = ''; state.main = false; state.q = ''; syncControls(); renderChips(); }
+      state.open = 0; renderTable();
+      toggleRow(id, true);
+      var tr = document.querySelector('tr.row[data-id="' + id + '"]');
+      if (tr) { tr.scrollIntoView({ block: 'center', behavior: REDUCED ? 'auto' : 'smooth' }); tr.classList.add('flash'); }
+    }
+    function bind() {
+      $('rangeSeg').addEventListener('click', function (e) {
+        var b = e.target.closest('button[data-range]'); if (!b) return;
+        state.days = b.getAttribute('data-range'); syncControls(); syncUrl(); load(false);
+      });
+      $('mainToggle').addEventListener('click', function () { state.main = !state.main; syncControls(); syncUrl(); renderTable(); });
+      $('sort').addEventListener('change', function () { state.sort = this.value; syncUrl(); renderTable(); });
+      var qt = null;
+      $('q').addEventListener('input', function () { var v = this.value; clearTimeout(qt); qt = setTimeout(function () { state.q = v; syncUrl(); renderTable(); }, 120); });
+      $('chips').addEventListener('click', function (e) {
+        var b = e.target.closest('button[data-group]'); if (!b) return;
+        state.group = b.getAttribute('data-group'); syncUrl(); renderChips(); renderTable();
+      });
+      $('rkBody').addEventListener('click', function (e) {
+        var other = e.target.closest('button[data-open]');
+        if (other) { openFromOutside(parseInt(other.getAttribute('data-open'), 10)); return; }
+        if (e.target.closest('.d-body')) return;
+        var tr = e.target.closest('tr.row'); if (!tr) return;
+        toggleRow(parseInt(tr.getAttribute('data-id'), 10), false);
+      });
+      $('attn').addEventListener('click', function (e) { var b = e.target.closest('button[data-open]'); if (b) openFromOutside(parseInt(b.getAttribute('data-open'), 10)); });
+      document.addEventListener('visibilitychange', function () { if (!document.hidden && Date.now() - loadedAt > 600000) load(false); });
+      setInterval(function () { if (!document.hidden && Date.now() - loadedAt > 600000) load(false); }, 60000);
+    }
+
+    syncControls(); bind(); load(true);
+  })();
+  </script>
+</body>
+</html>
+"""

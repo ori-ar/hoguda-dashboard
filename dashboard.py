@@ -390,7 +390,7 @@ except ImportError:
 except Exception as _tab_swipe_error:
     print(f"모바일 밀어서 이동 꺼짐: {type(_tab_swipe_error).__name__}")
 
-# 광고 지표 화면 (메뉴 '광고', /ads) - ad_stats.py. 광고 수집기가 쌓은 ad_data.db 와 주문 데이터를 '읽기만' 합니다.
+# 광고 지표 화면 (메뉴 '광고·순위' 안의 '광고 지표', /ads) - ad_stats.py. 광고 수집기가 쌓은 ad_data.db 와 주문 데이터를 '읽기만' 합니다.
 # 파일이 없거나 오류가 나도 대시보드의 다른 화면은 그대로 동작합니다.
 try:
     from ad_stats import register_ad_stats
@@ -399,6 +399,16 @@ except ImportError:
     print("광고 화면 꺼짐: ad_stats.py가 없습니다.")
 except Exception as _ad_stats_error:
     print(f"광고 화면 꺼짐: {type(_ad_stats_error).__name__}")
+
+# 키워드 순위 화면 (메뉴 '광고·순위' 안의 '키워드 순위', /rank) - rank_stats.py. 순위 수집기가 쌓은 rank_data.db 를 '읽기만' 합니다.
+# 파일이 없거나 오류가 나도 대시보드의 다른 화면은 그대로 동작합니다.
+try:
+    from rank_stats import register_rank_stats
+    register_rank_stats(app, login_required, get_connection)
+except ImportError:
+    print("순위 화면 꺼짐: rank_stats.py가 없습니다.")
+except Exception as _rank_stats_error:
+    print(f"순위 화면 꺼짐: {type(_rank_stats_error).__name__}")
 
 
 
@@ -1171,7 +1181,7 @@ TEMPLATE = """
     <a href="/recent" class="{{ 'active' if page == 'recent' else '' }}"><span class="tab-icon">⏱️</span>최근 30분</a>
     <a href="/summary" class="{{ 'active' if page == 'summary' else '' }}"><span class="tab-icon">📈</span>요약</a>
     <a href="/sales-stats" class="{{ 'active' if page == 'sales-stats' else '' }}"><span class="tab-icon">📊</span>판매량 통계</a>
-    <a href="/ads" class="{{ 'active' if page == 'ads' else '' }}"><span class="tab-icon">📣</span>광고</a>
+    <a href="/ads" class="{{ 'active' if page == 'ads' else '' }}"><span class="tab-icon">📣</span>광고·순위</a>
   </div>
 
   <div class="page-header">
@@ -3634,7 +3644,7 @@ SALES_STATS_TEMPLATE = """
     <a href="/recent" class="{{ 'active' if page == 'recent' else '' }}"><span class="tab-icon">⏱️</span>최근 30분</a>
     <a href="/summary" class="{{ 'active' if page == 'summary' else '' }}"><span class="tab-icon">📈</span>요약</a>
     <a href="/sales-stats" class="{{ 'active' if page == 'sales-stats' else '' }}"><span class="tab-icon">📊</span>판매량 통계</a>
-    <a href="/ads" class="{{ 'active' if page == 'ads' else '' }}"><span class="tab-icon">📣</span>광고</a>
+    <a href="/ads" class="{{ 'active' if page == 'ads' else '' }}"><span class="tab-icon">📣</span>광고·순위</a>
   </div>
 
   <h1>판매량 통계</h1>
@@ -4138,7 +4148,7 @@ SUMMARY_TEMPLATE = """{% macro cmp_badges(c) %}<div class="compare-group">
     <a href="/recent" class="{{ 'active' if page == 'recent' else '' }}"><span class="tab-icon">⏱️</span>최근 30분</a>
     <a href="/summary" class="{{ 'active' if page == 'summary' else '' }}"><span class="tab-icon">📈</span>요약</a>
     <a href="/sales-stats" class="{{ 'active' if page == 'sales-stats' else '' }}"><span class="tab-icon">📊</span>판매량 통계</a>
-    <a href="/ads" class="{{ 'active' if page == 'ads' else '' }}"><span class="tab-icon">📣</span>광고</a>
+    <a href="/ads" class="{{ 'active' if page == 'ads' else '' }}"><span class="tab-icon">📣</span>광고·순위</a>
   </div>
 
   <h1>요약</h1>

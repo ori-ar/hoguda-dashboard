@@ -636,6 +636,8 @@ PAGE_HTML = r"""<!DOCTYPE html>
   a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--c-blue); outline-offset: 2px; }
   a, button { touch-action: manipulation; }
 
+  .subnav { margin-bottom: 12px; }
+  .seg a[aria-current="page"] { background: #3b4ecb; color: #fff; font-weight: 700; }
   .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
   .seg { display: inline-flex; gap: 6px; flex-wrap: wrap; }
   .seg a, .opt-toggle {
@@ -736,10 +738,14 @@ PAGE_HTML = r"""<!DOCTYPE html>
     <a href="/recent"><span class="tab-icon" aria-hidden="true">⏱️</span>최근 30분</a>
     <a href="/summary"><span class="tab-icon" aria-hidden="true">📈</span>요약</a>
     <a href="/sales-stats"><span class="tab-icon" aria-hidden="true">📊</span>판매량 통계</a>
-    <a href="/ads" class="active" aria-current="page"><span class="tab-icon" aria-hidden="true">📣</span>광고</a>
+    <a href="/ads" class="active" aria-current="page"><span class="tab-icon" aria-hidden="true">📣</span>광고·순위</a>
   </div>
 
   <h1>광고 지표</h1>
+  <nav class="seg subnav" aria-label="광고와 순위 화면 전환">
+    <a href="/ads" aria-current="page">광고 지표</a>
+    <a href="/rank">키워드 순위</a>
+  </nav>
 
   <div class="controls">
     <nav class="seg" id="rangeNav" aria-label="기간 선택">
