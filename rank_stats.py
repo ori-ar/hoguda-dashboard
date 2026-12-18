@@ -523,6 +523,12 @@ PAGE_HTML = r"""<!DOCTYPE html>
     --warn-bg: #fff4dd; --warn-text: #8a5a00; --bad-bg: #ffe5e5; --bad-text: #a61b1b;
     --good-bg: rgba(3,162,74,0.12); --good-bg-soft: rgba(3,162,74,0.07);
     --up-bg: #ffe1e1; --up-text: #c42020; --down-bg: #e1ecff; --down-text: #2450c4;
+    /* 순위 구간 5단계: 1~3 순조로움 / 4~12 작은 경고 / 13~20 중간 경고 / 21~40 위험 / 41~ 심각 */
+    --tier1-bg: rgba(3,162,74,0.14); --tier1-fg: #026b30;
+    --tier2-bg: #fff3c4; --tier2-fg: #7a5800;
+    --tier3-bg: #ffddb8; --tier3-fg: #8f3f00;
+    --tier4-bg: #ffc9c4; --tier4-fg: #a3180f;
+    --tier5-bg: #b3261e; --tier5-fg: #ffffff;
   }
   [data-theme="dark"] {
     color-scheme: dark;
@@ -533,6 +539,11 @@ PAGE_HTML = r"""<!DOCTYPE html>
     --warn-bg: #3a3014; --warn-text: #ffd479; --bad-bg: #3d1a1a; --bad-text: #ff9a9a;
     --good-bg: rgba(74,222,128,0.16); --good-bg-soft: rgba(74,222,128,0.08);
     --up-bg: rgba(217,43,43,0.2); --up-text: #ff8a8a; --down-bg: rgba(43,92,217,0.24); --down-text: #8fb0ff;
+    --tier1-bg: rgba(74,222,128,0.16); --tier1-fg: #4ade80;
+    --tier2-bg: rgba(250,204,21,0.16); --tier2-fg: #fde047;
+    --tier3-bg: rgba(251,146,60,0.2); --tier3-fg: #fdba74;
+    --tier4-bg: rgba(248,113,113,0.22); --tier4-fg: #fca5a5;
+    --tier5-bg: #d93a3a; --tier5-fg: #ffffff;
   }
   * { box-sizing: border-box; }
   html, body { overflow-x: clip; }
@@ -568,6 +579,15 @@ PAGE_HTML = r"""<!DOCTYPE html>
   .chips::-webkit-scrollbar { display: none; }
   .chips button { flex: 0 0 auto; white-space: nowrap; }
 
+  .tier-chips { display: flex; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; max-width: 100%; margin-bottom: 10px; padding-bottom: 2px; }
+  .tier-chips::-webkit-scrollbar { display: none; }
+  .tier-chips button { flex: 0 0 auto; white-space: nowrap; gap: 7px; padding: 6px 12px; }
+  .tier-chips .sw { width: 12px; height: 12px; border-radius: 4px; flex-shrink: 0; }
+  .tier-chips .sw.t1 { background: var(--tier1-fg); } .tier-chips .sw.t2 { background: var(--tier2-bg); box-shadow: inset 0 0 0 1.5px var(--tier2-fg); }
+  .tier-chips .sw.t3 { background: var(--tier3-bg); box-shadow: inset 0 0 0 1.5px var(--tier3-fg); } .tier-chips .sw.t4 { background: var(--tier4-bg); box-shadow: inset 0 0 0 1.5px var(--tier4-fg); }
+  .tier-chips .sw.t5 { background: var(--tier5-bg); }
+  .tier-chips .cnt { font-weight: 800; font-variant-numeric: tabular-nums; }
+  .tier-chips button[aria-pressed="true"] .cnt { color: inherit; }
   .status-line { font-size: 12px; color: var(--text-muted); margin-bottom: 12px; display: flex; align-items: flex-start; gap: 6px; line-height: 1.5; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); flex-shrink: 0; margin-top: 6px; }
   .dot.ok { background: #03c75a; } .dot.warn { background: #f5a300; } .dot.bad { background: #e5484d; }
@@ -605,7 +625,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
 
   .table-wrap { background: var(--bg-card); border-radius: 12px; box-shadow: var(--card-shadow); overflow: hidden; }
   table.rk-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  .rk-table col.c-kw { width: 320px; } .rk-table col.c-rk { width: 58px; } .rk-table col.c-dl { width: 66px; }   /* 추이 칸(c-sp)은 폭을 안 줘서 남는 폭을 모두 가짐 */
+  .rk-table col.c-kw { width: 320px; } .rk-table col.c-rk { width: 100px; } .rk-table col.c-dl { width: 66px; }   /* 추이 칸(c-sp)은 폭을 안 줘서 남는 폭을 모두 가짐 */
   .rk-table th, .rk-table td { padding: 6px 8px; border-bottom: 1px solid var(--border-light); font-size: 13px; vertical-align: middle; }
   .rk-table thead th { background: var(--table-header-bg); color: var(--text-secondary); font-weight: 600; text-align: right; font-size: 12px; padding: 8px; }
   .rk-table thead th:first-child { text-align: left; }
@@ -623,18 +643,25 @@ PAGE_HTML = r"""<!DOCTYPE html>
   .badge-main { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: var(--good-bg-soft); color: var(--c-green-text); margin-left: 5px; vertical-align: 1px; }
   .pn { display: block; max-width: 100%; font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .gtag { display: inline-block; font-size: 10.5px; padding: 0 5px; border-radius: 4px; background: var(--table-header-bg); color: var(--text-muted); width: fit-content; }
-  .rk { display: inline-flex; align-items: baseline; justify-content: center; gap: 1px; min-width: 46px; padding: 3px 7px; border-radius: 8px; font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; }
-  .rk small { font-size: 10.5px; font-weight: 600; }
-  .rk.t1 { background: var(--good-bg); color: var(--c-green-text); }
-  .rk.t2 { background: var(--good-bg-soft); color: var(--c-green-text); }
-  .rk.t3 { background: var(--table-header-bg); color: var(--text-primary); }
-  .rk.t4 { background: var(--warn-bg); color: var(--warn-text); }
-  .rk.t5 { background: var(--bad-bg); color: var(--bad-text); font-size: 12px; }
-  .rk.t0 { color: var(--text-faint); font-weight: 500; font-size: 12px; }
+  .rk { display: inline-flex; align-items: baseline; justify-content: center; gap: 2px; min-width: 64px; padding: 4px 11px; border-radius: 10px; font-weight: 800; font-size: 20px; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rk small { font-size: 12.5px; font-weight: 700; }
+  .rk.t1 { background: var(--tier1-bg); color: var(--tier1-fg); }
+  .rk.t2 { background: var(--tier2-bg); color: var(--tier2-fg); }
+  .rk.t3 { background: var(--tier3-bg); color: var(--tier3-fg); }
+  .rk.t4 { background: var(--tier4-bg); color: var(--tier4-fg); }
+  .rk.t5 { background: var(--tier5-bg); color: var(--tier5-fg); }
+  .rk.out { font-size: 14px; min-width: 0; }
+  .rk.t0 { color: var(--text-faint); font-weight: 500; font-size: 13px; min-width: 0; padding-left: 0; padding-right: 0; }
   .dl { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.3; }
   .dl.up { color: var(--up-text); } .dl.down { color: var(--down-text); } .dl.flat { color: var(--text-faint); font-weight: 500; }
   svg.sp { display: block; width: 100%; max-width: 720px; height: 28px; overflow: visible; }
-  .rk-table td.sp-cell { text-align: left; padding-left: 18px; }
+  .rk-table td.sp-cell { text-align: left; padding-left: 10px; padding-right: 6px; }
+  .sp-btn { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 44px; padding: 4px 6px 4px 8px; background: none; border: 0; border-radius: 10px; font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; transition: background-color 120ms ease; }
+  .sp-btn svg.sp { flex: 1 1 auto; min-width: 0; }
+  .sp-go { flex: 0 0 auto; font-size: 20px; line-height: 1; color: var(--text-faint); transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), color 120ms ease; }
+  .sp-btn:active { background: var(--row-hover); }
+  @media (hover: hover) and (pointer: fine) { .sp-btn:hover { background: var(--row-hover); } .sp-btn:hover .sp-go { color: var(--c-blue); transform: translateX(2px); } }
+  tr.row.open .sp-go { transform: rotate(90deg); color: var(--c-blue); }
   .rk-table thead th.th-sp { text-align: left; padding-left: 18px; }
   .sp path { fill: none; stroke: var(--c-blue); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
   .sp .sp-last { stroke: var(--c-blue); stroke-width: 5px; }      /* 점: 길이 0에 가까운 선 + 둥근 끝 → 그림이 가로로 늘어나도 동그란 점 */
@@ -705,16 +732,22 @@ PAGE_HTML = r"""<!DOCTYPE html>
     .seg a, .seg button, .opt-toggle { padding: 6px 10px; font-size: 12px; }
     .rk-table th, .rk-table td { padding: 6px 4px; }
     .rk-table tbody th[scope="row"] { padding-left: 8px; }
-    .rk-table thead th { padding: 8px 4px; }
-    .rk { min-width: 40px; padding: 3px 4px; font-size: 13.5px; }
-    .rk-table col.c-kw { width: auto; } .rk-table col.c-rk { width: 50px; } .rk-table col.c-dl { width: 56px; } .rk-table col.c-sp { width: 66px; } .rk-table col.c-pin { width: 44px; }
-    .rk-table td.sp-cell, .rk-table thead th.th-sp { padding-left: 6px; }
+    .rk-table thead th { padding: 8px 2px; white-space: nowrap; }
+    .rk { min-width: 52px; padding: 3px 5px; font-size: 18px; }
+    .rk small { font-size: 11.5px; }
+    .rk.out { font-size: 12px; padding: 3px 4px; }
+    .rk-table col.c-kw { width: auto; } .rk-table col.c-rk { width: 66px; } .rk-table col.c-dl { width: 54px; } .rk-table col.c-sp { width: 62px; } .rk-table col.c-pin { width: 40px; }
+    .rk-table td.sp-cell { padding-left: 2px; padding-right: 2px; }
+    .rk-table thead th.th-sp { padding-left: 6px; }
+    .sp-btn { padding: 4px 2px 4px 4px; gap: 2px; }
+    .sp-go { display: none; }
     .kw { font-size: 13px; }
     .dl { font-size: 11.5px; }
     svg.sp { width: 100%; height: 22px; }
     .controls .grow { flex-basis: 100%; }
   }
   @media (prefers-reduced-motion: reduce) {
+    .sp-btn, .sp-go { transition: none; }
     .seg a, .seg button, .opt-toggle, .theme-toggle-knob, .pin-btn { transition: none; }
     .seg a:active, .seg button:active, .opt-toggle:active, .pin-btn:active { transform: none; }
     .d-wrap, .rk-table tr.row.flash { animation: none; }
@@ -762,6 +795,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       </select>
     </label>
   </div>
+  <div class="seg tier-chips" id="tierChips" role="group" aria-label="순위 구간으로 거르기" hidden></div>
   <div class="seg chips" id="chips" role="group" aria-label="상품 그룹"></div>
   <div class="pin-note" id="pinNote" role="status" aria-live="polite" hidden></div>
 
@@ -787,6 +821,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
     <summary>숫자는 이렇게 만들었습니다</summary>
     <ul>
       <li><b>순위</b>는 순위 추적 서비스가 매시간 재는 <b>일반순위(광고 제외)</b>입니다. 같은 상품이 여러 키워드로 추적되면 키워드마다 따로 보여 줍니다.</li>
+      <li><b>순위 색상</b>은 5단계입니다. 1~3위 초록(순조로움), 4~12위 노랑(작은 경고), 13~20위 주황(중간 경고), 21~40위 연한 빨강(위험), 41위부터와 200위 밖은 진한 빨강(심각)입니다. 표 위의 구간 단추를 누르면 그 구간의 키워드만 모아 볼 수 있습니다.</li>
       <li><b>200위 밖</b>은 200위 안에서 찾지 못했다는 뜻이고, <b>측정 없음</b>은 그 시각에 서비스가 값을 주지 않았다는 뜻입니다(0위나 권외와 다릅니다).</li>
       <li><b>어제 대비</b>는 가장 최근 측정 시각과 24시간 전 같은 시각을 비교합니다. 순위 숫자가 작아지면 상승(▲), 커지면 하락(▼)입니다. 그 시각이 비어 있으면 앞뒤 1시간 안의 값을 씁니다.</li>
       <li><b>주의 키워드</b>는 어제 같은 시각보다 5계단 이상 떨어졌거나, 10위 안에 있다가 밖으로 나간 키워드입니다.</li>
@@ -836,6 +871,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       sort: SORTS.indexOf(params.get('sort')) >= 0 ? params.get('sort') : 'default',
       q: params.get('q') || '',
       pinned: params.get('pins') === '1',
+      tier: ['1', '2', '3', '4', '5'].indexOf(params.get('tier')) >= 0 ? parseInt(params.get('tier'), 10) : 0,
       open: parseInt(params.get('open'), 10) || 0
     };
     var REDUCED = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -868,6 +904,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       if (state.sort !== 'default') p.set('sort', state.sort);
       if (state.q) p.set('q', state.q);
       if (state.pinned) p.set('pins', '1');
+      if (state.tier) p.set('tier', String(state.tier));
       if (state.open) p.set('open', String(state.open));
       var qs = p.toString();
       try { history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '')); } catch (e) {}
@@ -879,18 +916,29 @@ PAGE_HTML = r"""<!DOCTYPE html>
       var c = eff(row.cur), p = eff(row.d24);
       return (c == null || p == null) ? null : p - c;
     }
-    function tier(c) {
-      if (c == null) return 't0';
-      if (c.o) return 't5';
-      if (c.r <= 3) return 't1';
-      if (c.r <= 10) return 't2';
-      if (c.r <= 40) return 't3';
-      return 't4';
+    // 순위 구간 5단계 (이름·범위는 화면 설명·구간 단추·마우스 올렸을 때 글자에 같이 쓰임)
+    var TIERS = [
+      { n: 1, name: '순조로움', range: '1~3위' },
+      { n: 2, name: '작은 경고', range: '4~12위' },
+      { n: 3, name: '중간 경고', range: '13~20위' },
+      { n: 4, name: '위험', range: '21~40위' },
+      { n: 5, name: '심각', range: '41위부터·200위 밖' }
+    ];
+    function tierNum(c) {                                                       // 측정 없음은 null, 200위 밖은 5(심각)
+      if (c == null) return null;
+      if (c.o) return 5;
+      if (c.r <= 3) return 1;
+      if (c.r <= 12) return 2;
+      if (c.r <= 20) return 3;
+      if (c.r <= 40) return 4;
+      return 5;
     }
+    function tier(c) { var n = tierNum(c); return n == null ? 't0' : 't' + n; }
     function rankPill(c) {
       if (c == null) return '<span class="rk t0">측정 없음</span>';
-      if (c.o) return '<span class="rk t5">200위 밖</span>';
-      return '<span class="rk ' + tier(c) + '">' + c.r + '<small>위</small></span>';
+      var n = tierNum(c), t = TIERS[n - 1], tip = t.name + ' (' + t.range + ')';
+      if (c.o) return '<span class="rk t5 out" title="' + esc(tip) + '">200위 밖</span>';
+      return '<span class="rk t' + n + '" title="' + esc(tip) + '">' + c.r + '<small>위</small></span>';
     }
     function deltaInfo(row) {
       var c = row.cur, p = row.d24;
@@ -926,13 +974,14 @@ PAGE_HTML = r"""<!DOCTYPE html>
     }
 
     // ---- 목록 걸러내기·정렬
-    function filteredRows() {
+    function filteredRows(skipTier) {
       var q = state.q.trim().toLowerCase();
       var rows = (DATA.rows || []).filter(function (r) {
         if (state.group && r.grp !== state.group) return false;
         if (state.main && !r.main) return false;
         if (state.pinned && PINS && !pinSet[r.id]) return false;
         if (q && (r.keyword + ' ' + r.name).toLowerCase().indexOf(q) < 0) return false;
+        if (skipTier !== true && state.tier && tierNum(r.cur) !== state.tier) return false;
         return true;
       });
       var by = state.sort;
@@ -1022,6 +1071,19 @@ PAGE_HTML = r"""<!DOCTYPE html>
       el.innerHTML = h; el.hidden = false;
     }
 
+    // ---- 순위 구간 단추 (색 안내 + 누르면 그 구간만 보기)
+    function renderTierChips() {
+      var el = $('tierChips'); if (!el || !DATA) return;
+      var rows = filteredRows(true), cnt = [0, 0, 0, 0, 0, 0];
+      rows.forEach(function (r) { var n = tierNum(r.cur); if (n) cnt[n]++; });
+      var h = '';
+      TIERS.forEach(function (t) {
+        h += '<button type="button" data-tier="' + t.n + '" aria-pressed="' + (state.tier === t.n ? 'true' : 'false') + '" title="' + esc(t.name + ' (' + t.range + ')') + '">'
+          + '<span class="sw t' + t.n + '" aria-hidden="true"></span>' + esc(t.range) + ' ' + esc(t.name) + ' <span class="cnt">' + cnt[t.n] + '</span></button>';
+      });
+      el.innerHTML = h; el.hidden = !(DATA.rows || []).length;
+    }
+
     // ---- 그룹 칩
     function renderChips() {
       var groups = DATA.groups || [], total = (DATA.rows || []).length;
@@ -1105,7 +1167,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
         + '<span class="pn" title="' + esc(r.name) + '">' + esc(r.name) + '</span></button></th>'
         + '<td>' + rankPill(r.cur) + '</td>'
         + '<td class="dl ' + d.cls + '" aria-label="' + esc(d.label) + '">' + esc(d.t) + '</td>'
-        + '<td class="sp-cell">' + spark(r) + '</td>' + (PINS ? '<td class="pin-cell">' + pinBtn(r) + '</td>' : '') + '</tr>';
+        + '<td class="sp-cell">' + '<button type="button" class="sp-btn" data-spark="' + r.id + '" aria-expanded="' + isOpen + '" aria-controls="d' + r.id + '" aria-label="' + esc(r.keyword) + ' 세부 보기" title="눌러서 세부 보기 (시간별 그래프·날짜별 표)">' + spark(r) + '<span class="sp-go" aria-hidden="true">›</span></button></td>' + (PINS ? '<td class="pin-cell">' + pinBtn(r) + '</td>' : '') + '</tr>';
       h += '<tr class="detail" id="d' + r.id + '"' + (isOpen ? '' : ' hidden') + '><td colspan="' + (PINS ? 5 : 4) + '"><div class="d-body" data-for="' + r.id + '"></div></td></tr>';
       return h;
     }
@@ -1115,7 +1177,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
         body.innerHTML = '';
         var eb = $('emptyBox'); eb.textContent = (state.pinned && PINS && !PINS.ids.length) ? '아직 오늘 화면에 보여 주도록 지정한 키워드가 없습니다. ‘오늘 화면 표시만’을 끄고 표의 ☆를 눌러 지정해 보세요.' : '조건에 맞는 키워드가 없습니다. 그룹·검색어·‘대표 키워드만’·‘오늘 화면 표시만’ 설정을 확인해 주세요.'; eb.hidden = false;
         $('listSection').hidden = true;
-        renderCards([]); renderAttention([]);
+        renderCards([]); renderAttention([]); renderTierChips();
         return;
       }
       $('emptyBox').hidden = true; $('listSection').hidden = false;
@@ -1130,7 +1192,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       }
       body.innerHTML = h;
       $('listTitle').textContent = '키워드별 순위 (' + rows.length + '개)';
-      renderCards(rows); renderAttention(rows);
+      renderCards(rows); renderAttention(rows); renderTierChips();
       if (state.open && !rows.some(function (r) { return r.id === state.open; })) { state.open = 0; syncUrl(); }
       else if (state.open) { loadDetail(state.open); }
     }
@@ -1146,6 +1208,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       if (!tr) return;
       tr.classList.add('open');
       tr.querySelector('.row-btn').setAttribute('aria-expanded', 'true');
+      var sb = tr.querySelector('.sp-btn'); if (sb) sb.setAttribute('aria-expanded', 'true');
       var d = $('d' + id); if (d) d.hidden = false;
       loadDetail(id);
     }
@@ -1153,6 +1216,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       destroyChart();
       Array.prototype.forEach.call(document.querySelectorAll('tr.row.open'), function (tr) {
         tr.classList.remove('open'); tr.querySelector('.row-btn').setAttribute('aria-expanded', 'false');
+        var sb = tr.querySelector('.sp-btn'); if (sb) sb.setAttribute('aria-expanded', 'false');
       });
       Array.prototype.forEach.call(document.querySelectorAll('tr.detail'), function (tr) { tr.hidden = true; var b = tr.querySelector('.d-body'); if (b) b.innerHTML = ''; });
       if (!keepState) { state.open = 0; syncUrl(); }
@@ -1184,6 +1248,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       h += '</div>';
       box.innerHTML = h;
       drawChart(d);
+      if (box.scrollIntoView) { try { box.scrollIntoView({ block: 'nearest', behavior: REDUCED ? 'auto' : 'smooth' }); } catch (e) {} }
     }
     function dayTable(d) {
       var hasAd = !!d.ad, hasOrd = d.orders_ok;
@@ -1306,7 +1371,7 @@ PAGE_HTML = r"""<!DOCTYPE html>
       var r = (DATA.rows || []).filter(function (x) { return x.id === id; })[0];
       if (!r) return;
       // 걸러진 목록에 없으면 조건을 풀어서 보여 준다
-      if ((state.group && r.grp !== state.group) || (state.main && !r.main) || state.q) { state.group = ''; state.main = false; state.q = ''; syncControls(); renderChips(); }
+      if ((state.group && r.grp !== state.group) || (state.main && !r.main) || state.q || (state.tier && tierNum(r.cur) !== state.tier)) { state.group = ''; state.main = false; state.q = ''; state.tier = 0; syncControls(); renderChips(); }
       state.open = 0; renderTable();
       toggleRow(id, true);
       var tr = document.querySelector('tr.row[data-id="' + id + '"]');
@@ -1322,6 +1387,11 @@ PAGE_HTML = r"""<!DOCTYPE html>
       $('sort').addEventListener('change', function () { state.sort = this.value; syncUrl(); renderTable(); });
       var qt = null;
       $('q').addEventListener('input', function () { var v = this.value; clearTimeout(qt); qt = setTimeout(function () { state.q = v; syncUrl(); renderTable(); }, 120); });
+      $('tierChips').addEventListener('click', function (e) {
+        var b = e.target.closest('button[data-tier]'); if (!b) return;
+        var n = parseInt(b.getAttribute('data-tier'), 10);
+        state.tier = state.tier === n ? 0 : n; syncUrl(); renderTable();
+      });
       $('chips').addEventListener('click', function (e) {
         var b = e.target.closest('button[data-group]'); if (!b) return;
         state.group = b.getAttribute('data-group'); syncUrl(); renderChips(); renderTable();

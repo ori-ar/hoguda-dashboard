@@ -869,16 +869,25 @@ TEMPLATE = """
   .rkp-sp path { fill: none; stroke: var(--color-blue); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
   .rkp-sp .sp-last { fill: var(--color-blue); }
   .rkp-sp .sp-out { fill: #d92b2b; }
-  .rk-pill { display: inline-block; min-width: 46px; text-align: center; padding: 3px 9px; border-radius: 8px; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; background: var(--table-header-bg); color: var(--text-primary); }
-  .rk-pill small { font-size: 10.5px; font-weight: 600; }
-  .rk-pill.t1 { background: rgba(3,162,74,0.12); color: #027a37; }
-  .rk-pill.t2 { background: rgba(3,162,74,0.07); color: #027a37; }
-  .rk-pill.t4 { background: #fff4dd; color: #8a5a00; }
-  .rk-pill.t5 { background: #ffe5e5; color: #a61b1b; font-size: 12px; }
-  .rk-pill.t0 { background: transparent; color: var(--text-faint); font-weight: 500; font-size: 12px; }
-  [data-theme="dark"] .rk-pill.t1, [data-theme="dark"] .rk-pill.t2 { color: #4ade80; }
-  [data-theme="dark"] .rk-pill.t4 { background: #3a3014; color: #ffd479; }
-  [data-theme="dark"] .rk-pill.t5 { background: #3d1a1a; color: #ff9a9a; }
+  .rk-pill { display: inline-block; min-width: 56px; text-align: center; padding: 3px 10px; border-radius: 9px; font-size: 18px; font-weight: 800; line-height: 1.25; font-variant-numeric: tabular-nums; white-space: nowrap; background: var(--table-header-bg); color: var(--text-primary); }
+  .rk-pill small { font-size: 11.5px; font-weight: 700; }
+  /* 순위 구간 5단계 (키워드 순위 화면과 같은 색): 1~3 순조로움 / 4~12 작은 경고 / 13~20 중간 경고 / 21~40 위험 / 41~·200위 밖 심각 */
+  .rk-pill.t1 { background: rgba(3,162,74,0.14); color: #026b30; }
+  .rk-pill.t2 { background: #fff3c4; color: #7a5800; }
+  .rk-pill.t3 { background: #ffddb8; color: #8f3f00; }
+  .rk-pill.t4 { background: #ffc9c4; color: #a3180f; }
+  .rk-pill.t5 { background: #b3261e; color: #ffffff; }
+  .rk-pill.out { font-size: 13px; min-width: 0; }
+  .rk-pill.t0 { background: transparent; color: var(--text-faint); font-weight: 500; font-size: 12px; min-width: 0; }
+  [data-theme="dark"] .rk-pill.t1 { background: rgba(74,222,128,0.16); color: #4ade80; }
+  [data-theme="dark"] .rk-pill.t2 { background: rgba(250,204,21,0.16); color: #fde047; }
+  [data-theme="dark"] .rk-pill.t3 { background: rgba(251,146,60,0.2); color: #fdba74; }
+  [data-theme="dark"] .rk-pill.t4 { background: rgba(248,113,113,0.22); color: #fca5a5; }
+  [data-theme="dark"] .rk-pill.t5 { background: #d93a3a; color: #ffffff; }
+  .rkp-sparklink { display: block; padding: 4px 2px; border-radius: 8px; color: inherit; text-decoration: none; touch-action: manipulation; transition: background-color 120ms ease; }
+  .rkp-sparklink:active { background: var(--table-header-bg); }
+  @media (hover: hover) and (pointer: fine) { .rkp-sparklink:hover { background: var(--table-header-bg); } }
+  .rkp-sparklink:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
   .rk-dl { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .rk-dl.up { color: #c42020; } .rk-dl.down { color: #2450c4; } .rk-dl.flat { color: var(--text-faint); font-weight: 500; }
   [data-theme="dark"] .rk-dl.up { color: #ff8a8a; } [data-theme="dark"] .rk-dl.down { color: #8fb0ff; }
@@ -889,7 +898,9 @@ TEMPLATE = """
     .rkp-table th, .rkp-table td { padding: 9px 4px; }
     .rkp-table td.rkp-kw, .rkp-table th:first-child { padding-left: 10px; }
     .rkp-table th:nth-child(4), .rkp-table td:nth-child(4) { padding-right: 10px; }
-    .rk-pill { min-width: 0; padding: 3px 6px; }
+    .rk-pill { min-width: 0; padding: 3px 7px; font-size: 17px; }
+    .rk-pill small { font-size: 11px; }
+    .rk-pill.out { font-size: 12.5px; }
   }
 
   /* ---- 판매 속도 점검 / 마감 예상 / 유입경로 건당 금액 (색만으로 구분하지 않고 글자 라벨을 항상 함께 표시) ---- */
@@ -2781,7 +2792,8 @@ TEMPLATE = """
       function escapeHTML(str) {
         const div = document.createElement('div');
         div.textContent = str == null ? '' : str;
-        return div.innerHTML;
+        // innerHTML은 따옴표를 바꾸지 않아서, 속성값(title·aria-label 등)에 쓰면 따옴표로 속성을 빠져나갈 수 있음 -> 따옴표도 바꿈
+        return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
       }
 
       function updateRecentOrders(rows) {
@@ -2808,11 +2820,15 @@ TEMPLATE = """
       // ---- 관심 키워드 순위 (순위 화면에서 ★로 지정한 키워드만, 읽기 전용 표시) ----
       let RANK_PINS = {{ rank_pins_json | safe }};
 
-      function rkTier(r) { return r <= 3 ? 1 : r <= 10 ? 2 : r <= 40 ? 3 : 4; }
+      // 순위 구간 5단계 (키워드 순위 화면과 같은 규칙): 1~3 순조로움 / 4~12 작은 경고 / 13~20 중간 경고 / 21~40 위험 / 41~ 심각
+      const RK_TIER_NAMES = ['순조로움', '작은 경고', '중간 경고', '위험', '심각'];
+      const RK_TIER_RANGES = ['1~3위', '4~12위', '13~20위', '21~40위', '41위부터·200위 밖'];
+      function rkTier(r) { return r <= 3 ? 1 : r <= 12 ? 2 : r <= 20 ? 3 : r <= 40 ? 4 : 5; }
       function rkPill(c) {
         if (!c) return '<span class="rk-pill t0">측정 없음</span>';
-        if (c.o) return '<span class="rk-pill t5">200위 밖</span>';
-        return '<span class="rk-pill t' + rkTier(c.r) + '">' + c.r + '<small>위</small></span>';
+        const n = c.o ? 5 : rkTier(c.r), tip = RK_TIER_NAMES[n - 1] + ' (' + RK_TIER_RANGES[n - 1] + ')';
+        if (c.o) return '<span class="rk-pill t5 out" title="' + tip + '">200위 밖</span>';
+        return '<span class="rk-pill t' + n + '" title="' + tip + '">' + c.r + '<small>위</small></span>';
       }
       // 어제 같은 시각 대비 (순위 화면과 같은 규칙: 좋아지면 ▲ 빨강, 나빠지면 ▼ 파랑, 200위 밖이 끼면 계단 수 대신 글자)
       function rkDeltaInfo(c, p) {
@@ -2848,8 +2864,9 @@ TEMPLATE = """
           else { pen = false; if (v < 0) dots += '<circle class="sp-out" cx="' + X(i).toFixed(1) + '" cy="' + (H - pad) + '" r="2"/>'; }
         }
         const last = lastI >= 0 ? '<circle class="sp-last" cx="' + X(lastI).toFixed(1) + '" cy="' + Y(s[lastI]).toFixed(1) + '" r="2.4"/>' : '';
-        const label = it.keyword + ' 최근 24시간 순위 그래프, 범위 ' + rkRangeText(it);
-        return '<svg class="rkp-sp" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + escapeHTML(label) + '"><path d="' + path + '"/>' + dots + last + '</svg>';
+        // 그래프를 누르면 키워드 순위 화면의 이 키워드 세부(시간별 그래프·날짜별 표)로 이동. 읽어 주는 글자는 링크가 맡고 그림은 숨김
+        const svg = '<svg class="rkp-sp" viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true" focusable="false"><path d="' + path + '"/>' + dots + last + '</svg>';
+        return '<a class="rkp-sparklink" href="/rank?open=' + encodeURIComponent(it.id) + '" aria-label="' + escapeHTML(it.keyword + ' 세부 보기, 최근 24시간 범위 ' + rkRangeText(it)) + '" title="눌러서 세부 보기">' + svg + '</a>';
       }
       function rkRenderPins() {
         const sec = document.getElementById('rkPinSection'); if (!sec) return;
@@ -2877,7 +2894,7 @@ TEMPLATE = """
         });
         document.getElementById('rkPinBody').innerHTML = html;
         sec.querySelector('.table-scroll').hidden = !items.length;
-        document.getElementById('rkPinFoot').innerHTML = '순위는 1시간마다 갱신됩니다(측정 후 약 20분 뒤 반영). 보여 줄 키워드는 순위 화면의 ★로 최대 ' + (p.max || 10) + '개까지 고릅니다.' +
+        document.getElementById('rkPinFoot').innerHTML = '순위는 1시간마다 갱신됩니다(측정 후 약 20분 뒤 반영). 그래프를 누르면 그 키워드의 세부(시간별 그래프·날짜별 표)로 넘어갑니다. 보여 줄 키워드는 순위 화면의 ★로 최대 ' + (p.max || 10) + '개까지 고릅니다.' +
           (p.missing > 0 ? ' 추적이 끝난 키워드 ' + p.missing + '개는 표시하지 않았습니다.' : '') + ' <a href="/rank?pins=1">키워드 순위 화면 열기</a>';
         sec.hidden = false;
       }
