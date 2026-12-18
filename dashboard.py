@@ -879,6 +879,10 @@ TEMPLATE = """
   .rkp-table th.c, .rkp-table td.c { text-align: center; }
   .rkp-table th.r, .rkp-table td.r { text-align: right; }
   .rkp-table td.rkp-kw { white-space: normal; min-width: 0; }
+  /* 상품 묶음 소제목 줄(통계의 카테고리 이름) */
+  .rkp-table tr.rkp-gh th { padding: 6px 8px; text-align: left; font-size: 12.5px; font-weight: 700; color: var(--text-secondary); background: var(--table-header-bg); border-bottom: 1px solid var(--border-light); white-space: nowrap; }
+  .rkp-table tr.rkp-gh th:first-child { text-align: left; padding-left: 8px; }
+  .rkp-gn { margin-left: 8px; font-size: 11.5px; font-weight: 500; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .rkp-kwlink { display: block; font-weight: 700; font-size: 14px; color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; line-height: 1.25; }
   .rkp-kwlink:hover { text-decoration: underline; }
   .rkp-kwlink:focus-visible, .rkp-foot a:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; border-radius: 4px; }
@@ -3098,7 +3102,17 @@ TEMPLATE = """
         const note = document.getElementById('rkPinNote');
         note.textContent = noteText; note.hidden = !noteText; note.className = 'rkp-note' + (warn ? ' warn' : '');
         let html = '';
+        // 상품 묶음이 둘 이상이면 묶음마다 소제목 줄을 넣음(묶음 순서·묶음 안 순서는 서버가 정해서 줌). 하나뿐이면 예전 모양 그대로
+        const groupCount = {};
+        (p.groups || []).forEach(g => { groupCount[g.name] = g.n; });
+        const grouped = (p.groups || []).length > 1;
+        let lastGroup = null;
         items.forEach(it => {
+          if (grouped && it.grp !== lastGroup) {
+            lastGroup = it.grp;
+            html += '<tr class="rkp-gh"><th colspan="3">' + escapeHTML(it.grp || '') +
+              (groupCount[it.grp] ? '<span class="rkp-gn">' + groupCount[it.grp] + '개</span>' : '') + '</th><th class="rkp-hide-m"></th></tr>';
+          }
           const d = rkDeltaInfo(it.cur, it.d24);
           const curNote = it.cur_label ? '<span class="rkp-sub">' + escapeHTML(it.cur_label) + ' 값</span>' : '';
           html += '<tr>' +
@@ -3113,7 +3127,7 @@ TEMPLATE = """
         });
         document.getElementById('rkPinBody').innerHTML = html;
         sec.querySelector('.table-scroll').hidden = !items.length;
-        document.getElementById('rkPinFoot').innerHTML = '순위는 1시간마다 갱신됩니다(측정 후 약 20분 뒤 반영). 그래프를 누르면 그 키워드의 세부(시간별 그래프·날짜별 표)로 넘어갑니다.' + (p.by_vol ? ' 월 검색수(네이버 전체, 최근 한 달 모바일)가 많은 키워드가 위에 나옵니다.' : '') + ' 보여 줄 키워드는 순위 화면의 ★로 최대 ' + (p.max || 10) + '개까지 고릅니다.' +
+        document.getElementById('rkPinFoot').innerHTML = '순위는 1시간마다 갱신됩니다(측정 후 약 20분 뒤 반영). 그래프를 누르면 그 키워드의 세부(시간별 그래프·날짜별 표)로 넘어갑니다.' + (grouped ? ' 키워드는 상품 묶음(통계의 카테고리 기준)별로 나뉘고 묶음 순서는 순위 시트 순서입니다.' : '') + (p.by_vol ? (grouped ? ' 묶음 안에서는' : '') + ' 월 검색수(네이버 전체, 최근 한 달 모바일)가 많은 키워드가 위에 나옵니다.' : '') + ' 보여 줄 키워드는 순위 화면의 ★로 최대 ' + (p.max || 10) + '개까지 고릅니다.' +
           (p.missing > 0 ? ' 추적이 끝난 키워드 ' + p.missing + '개는 표시하지 않았습니다.' : '') + ' <a href="/rank?pins=1">키워드 순위 화면 열기</a>';
         sec.hidden = false;
       }
@@ -7381,8 +7395,24 @@ except ImportError:
 _rank_pins_error_logged = False
 
 
+def categorize_product_name(name):
+    """상품명 하나의 카테고리(통계의 '카테고리별 매출'·판매량 탭과 똑같은 CATEGORY_RULES 규칙, 어디에도 안 걸리면 '기타')."""
+    conn = sqlite3.connect(":memory:")
+    try:
+        return _category_of(conn, name)
+    finally:
+        conn.close()
+
+
+def _category_of(conn, name):
+    # 통계가 쓰는 SQL 규칙을 그대로 빌려 와서(규칙이 하나로만 관리되도록) 글자 하나에 적용
+    sql = "SELECT " + _category_case_sql("product_name", "model_name") + " FROM (SELECT ? AS product_name, '' AS model_name)"
+    return conn.execute(sql, (str(name or ""),)).fetchone()[0]
+
+
 def get_rank_pins_panel():
     """오늘 화면의 '관심 키워드 순위' 구역에 실을 정보 (순위 화면에서 ★로 지정한 키워드만).
+    키워드는 상품 묶음(통계의 카테고리 규칙)별로 나뉘고, 묶음은 순위 시트 순서대로, 묶음 안은 월 검색수 순입니다.
     지정이 없거나, 순위 수집이 아직 없거나, 읽는 중 문제가 생기면 None - 화면의 다른 부분에는 영향을 주지 않습니다."""
     global _rank_pins_error_logged
     if rank_pins is None or _rank_stats_mod is None:
@@ -7392,7 +7422,12 @@ def get_rank_pins_panel():
         if not ids:
             return None
         payload = _rank_stats_mod.cached_list(1)
-        return rank_pins.build_panel(ids, payload, _rank_stats_mod._short)
+        conn = sqlite3.connect(":memory:")
+        try:
+            return rank_pins.build_panel(ids, payload, _rank_stats_mod._short,
+                                         group_fn=lambda nm: _category_of(conn, nm), last_group=CATEGORY_DEFAULT)
+        finally:
+            conn.close()
     except Exception as e:  # 순위 때문에 대시보드가 멈추면 안 되므로 모든 예외를 삼킴
         if not _rank_pins_error_logged:
             _rank_pins_error_logged = True

@@ -103,8 +103,11 @@ def update(base_dir, tid, pinned, active_ids=None):
         return "ok", cur
 
 
-def build_panel(ids, payload, label_fn=None):
+def build_panel(ids, payload, label_fn=None, group_fn=None, last_group="기타"):
     """오늘 화면에 실을 정보. ids: 지정 목록, payload: 순위 목록(하루 범위)의 계산 결과.
+    group_fn(상품명) -> 묶음 이름 을 주면 키워드를 상품 묶음별로 나눕니다(통계의 카테고리 규칙을 넘겨 받음):
+    묶음 순서는 순위 시트의 줄 순서(그 묶음의 키워드가 시트에서 가장 먼저 나오는 자리)대로, last_group 은 항상 맨 아래,
+    묶음 안은 아래의 검색수 순서를 그대로 유지합니다.
     지정이 하나도 없으면 None(구역을 아예 숨김)."""
     if not ids:
         return None
@@ -132,6 +135,7 @@ def build_panel(ids, payload, label_fn=None):
             "id": tid,
             "keyword": r.get("keyword") or "",
             "name": r.get("name") or "",
+            "ord": r.get("ord"),              # 순위 시트에서의 줄 순서(묶음 순서를 정하는 데 씀)
             "main": 1 if r.get("main") else 0,
             "cur": ({"r": cur.get("r"), "o": cur.get("o")} if cur else None),
             "cur_label": (label(cur["ts"]) if cur and cur.get("ts") and cur.get("ts") != newest else ""),
@@ -146,7 +150,33 @@ def build_panel(ids, payload, label_fn=None):
     panel["by_vol"] = 1 if any(vol_key(it["vol"]) >= 0 for it in panel["items"]) else 0
     if panel["by_vol"]:
         panel["items"].sort(key=lambda it: (-vol_key(it["vol"]), _rank_key(it.get("cur"))))
+    if group_fn is not None:
+        _group_items(panel, group_fn, last_group)
     return panel
+
+
+def _ord_key(o):
+    return o if isinstance(o, (int, float)) and not isinstance(o, bool) else 10 ** 9
+
+
+def _group_items(panel, group_fn, last_group):
+    """항목마다 'grp'(묶음 이름)를 붙이고, 묶음 순서대로 늘어놓음(묶음 안 순서는 그대로 = 안정 정렬).
+    묶음을 못 구한 항목(함수 오류·빈 값)은 last_group 으로 모음."""
+    items = panel["items"]
+    for it in items:
+        try:
+            g = group_fn(it.get("name") or "")
+        except Exception:
+            g = None
+        g = str(g).strip() if g else ""
+        it["grp"] = g or last_group
+    first = {}
+    for it in items:
+        first[it["grp"]] = min(first.get(it["grp"], 10 ** 9), _ord_key(it.get("ord")))
+    names = sorted(first, key=lambda g: (g == last_group, first[g], g))
+    idx = {g: i for i, g in enumerate(names)}
+    items.sort(key=lambda it: idx[it["grp"]])
+    panel["groups"] = [{"name": g, "n": sum(1 for it in items if it["grp"] == g)} for g in names]
 
 
 def vol_key(v):
