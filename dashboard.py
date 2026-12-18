@@ -882,6 +882,35 @@ TEMPLATE = """
   .rkp-sp path.sp-out { stroke: #d92b2b; stroke-width: 4px; }
   .rk-pill { display: inline-block; min-width: 68px; text-align: center; padding: 2px 10px; border-radius: 9px; font-size: 22px; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; background: var(--table-header-bg); color: var(--text-primary); }
   .rk-pill small { font-size: 13px; font-weight: 700; }
+  /* ---- 30분 화면: 방문자 변화 원인 힌트 (변화가 클 때만 나타나는 한 줄 띠. 색은 판단 단계 카드와 같은 규칙) ---- */
+  .rkh-wrap { margin: 0 0 16px; }
+  .rkh.pace-card { padding: 12px 16px; }
+  .rkh-head { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; margin-bottom: 4px; }
+  .rkh-title { font-size: 15px; font-weight: 700; color: var(--text-primary); font-variant-numeric: tabular-nums; line-height: 1.4; text-wrap: balance; }
+  .rkh-week { font-size: 12px; color: var(--text-secondary); }
+  .rkh-verdict { font-size: 13px; font-weight: 600; color: var(--lv-fg, var(--text-secondary)); line-height: 1.5; }
+  .rkh-chips { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 8px; }
+  .rkh-chips:empty { display: none; }
+  .rkh-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 3px 10px; border-radius: 10px; background: var(--table-header-bg);
+              color: var(--text-primary); font-size: 13px; font-weight: 700; text-decoration: none; touch-action: manipulation; transition: background-color 120ms ease; }
+  .rkh-chip:active { background: var(--border-light); }
+  @media (hover: hover) and (pointer: fine) { .rkh-chip:hover { background: var(--border-light); } }
+  .rkh-chip:focus-visible, .rkh-link:focus-visible { outline: 2px solid var(--color-blue); outline-offset: 2px; }
+  .rkh-chip .rk-pill.sm { min-width: 0; padding: 1px 7px; border-radius: 7px; font-size: 14px; line-height: 1.25; }
+  .rkh-chip .rk-pill.sm small { font-size: 10.5px; }
+  .rkh-chip .rk-pill.sm.out { font-size: 11.5px; }
+  .rkh-arrow { color: var(--text-muted); }
+  .rkh-more { align-self: center; font-size: 12px; color: var(--text-secondary); }
+  .rkh-foot { display: flex; justify-content: space-between; align-items: center; gap: 4px 12px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--text-secondary); }
+  .rkh-link { color: var(--color-blue); font-weight: 600; text-decoration: none; }
+  @media (max-width: 640px) {
+    .rkh-title { font-size: 14px; } .rkh.pace-card { padding: 11px 13px; }
+    .rkh-head { margin-bottom: 2px; } .rkh-chips { margin-top: 6px; gap: 6px; } .rkh-foot { margin-top: 4px; }
+    .rkh-week { display: none; } .rkh.has-chips .rkh-verdict { display: none; } .rkh-how { display: none; }
+    .rkh-chip { flex: 1 1 100%; min-width: 0; } .rkh-kw { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  }
+  @media (pointer: coarse) { .rkh-chip { min-height: 40px; } .rkh-link { display: inline-flex; align-items: center; min-height: 40px; } }
+  @media (prefers-reduced-motion: reduce) { .rkh-chip { transition: none; } }
   /* 순위 구간 5단계 (키워드 순위 화면과 같은 색): 1~3 순조로움 / 4~12 작은 경고 / 13~20 중간 경고 / 21~40 위험 / 41~·200위 밖 심각 */
   .rk-pill.t1 { background: rgba(3,162,74,0.14); color: #026b30; }
   .rk-pill.t2 { background: #fff3c4; color: #7a5800; }
@@ -1615,6 +1644,18 @@ TEMPLATE = """
 
 
   {% if page == 'recent' %}
+  <div class="rkh-wrap" id="rkHintWrap" hidden>
+    <div class="pace-card rkh" id="rkHint" data-level="notice" role="status" aria-live="polite">
+      <div class="rkh-head">
+        <span class="pace-badge"><span class="pace-dot" aria-hidden="true"></span><span id="rkHintBadge"></span></span>
+        <span class="rkh-title" id="rkHintHeadline"></span>
+        <span class="rkh-week" id="rkHintWeek"></span>
+      </div>
+      <div class="rkh-verdict" id="rkHintVerdict"></div>
+      <div class="rkh-chips" id="rkHintChips"></div>
+      <div class="rkh-foot"><span><span id="rkHintAsof"></span><span class="rkh-how" id="rkHintBasis"></span></span><a class="rkh-link" href="/rank?pins=1">키워드 순위 보기</a></div>
+    </div>
+  </div>
   <section aria-labelledby="paceTitle">
     <h2 id="paceTitle">판매 속도 점검</h2>
     <div class="pace-grid">
@@ -2845,16 +2886,44 @@ TEMPLATE = """
 
       // ---- 관심 키워드 순위 (순위 화면에서 ★로 지정한 키워드만, 읽기 전용 표시) ----
       let RANK_PINS = {{ rank_pins_json | safe }};
+      let RANK_HINT = {{ rank_hint_json | safe }};
+      let rkHintSig = '';
+      // 30분 화면: 방문자가 어제 같은 시간보다 20% 이상 늘거나 줄었을 때만 서버가 값을 보냄. 값이 없으면 띠를 숨김.
+      function rkRenderHint() {
+        const wrap = document.getElementById('rkHintWrap');
+        if (!wrap) return;
+        const h = RANK_HINT;
+        if (!h || !h.show) { wrap.hidden = true; rkHintSig = ''; return; }
+        const sig = JSON.stringify(h);
+        if (sig === rkHintSig && !wrap.hidden) return;                  // 같은 내용이면 다시 그리지 않음(읽어 주는 기능이 되풀이해서 읽지 않게)
+        rkHintSig = sig;
+        document.getElementById('rkHint').setAttribute('data-level', h.level || 'notice');
+        document.getElementById('rkHintBadge').textContent = h.badge || '';
+        document.getElementById('rkHintHeadline').textContent = h.headline || '';
+        document.getElementById('rkHintWeek').textContent = h.week_text || '';
+        document.getElementById('rkHintVerdict').textContent = h.verdict || '';
+        const lab = c => (c && c.o) ? '200위 밖' : (c ? c.r + '위' : '측정 없음');
+        let chips = (h.items || []).map(it =>
+          '<a class="rkh-chip" href="/rank?open=' + encodeURIComponent(it.id) + '" aria-label="' + escapeHTML(it.keyword + ' ' + lab(it.a) + '에서 ' + lab(it.b) + '으로 세부 보기') + '">' +
+          '<span class="rkh-kw">' + escapeHTML(it.keyword) + '</span>' + rkPill(it.a, 'sm') + '<span class="rkh-arrow" aria-hidden="true">→</span>' + rkPill(it.b, 'sm') + '</a>').join('');
+        if (h.more > 0) chips += '<span class="rkh-more">외 ' + h.more + '개</span>';
+        document.getElementById('rkHintChips').innerHTML = chips;
+        document.getElementById('rkHint').classList.toggle('has-chips', (h.items || []).length > 0);
+        document.getElementById('rkHintAsof').textContent = h.as_of_label ? h.as_of_label + ' 순위 기준' : '';
+        document.getElementById('rkHintBasis').textContent = (h.as_of_label ? ', ' : '') + (h.basis || '') + (h.measured < h.total ? ' (측정된 ' + h.measured + '개만)' : '');
+        wrap.hidden = false;
+      }
 
       // 순위 구간 5단계 (키워드 순위 화면과 같은 규칙): 1~3 순조로움 / 4~12 작은 경고 / 13~20 중간 경고 / 21~40 위험 / 41~ 심각
       const RK_TIER_NAMES = ['순조로움', '작은 경고', '중간 경고', '위험', '심각'];
       const RK_TIER_RANGES = ['1~3위', '4~12위', '13~20위', '21~40위', '41위부터·200위 밖'];
       function rkTier(r) { return r <= 3 ? 1 : r <= 12 ? 2 : r <= 20 ? 3 : r <= 40 ? 4 : 5; }
-      function rkPill(c) {
-        if (!c) return '<span class="rk-pill t0">측정 없음</span>';
+      function rkPill(c, extra) {
+        const x = extra ? ' ' + extra : '';
+        if (!c) return '<span class="rk-pill t0' + x + '">측정 없음</span>';
         const n = c.o ? 5 : rkTier(c.r), tip = RK_TIER_NAMES[n - 1] + ' (' + RK_TIER_RANGES[n - 1] + ')';
-        if (c.o) return '<span class="rk-pill t5 out" title="' + tip + '">200위 밖</span>';
-        return '<span class="rk-pill t' + n + '" title="' + tip + '">' + c.r + '<small>위</small></span>';
+        if (c.o) return '<span class="rk-pill t5 out' + x + '" title="' + tip + '">200위 밖</span>';
+        return '<span class="rk-pill t' + n + x + '" title="' + tip + '">' + c.r + '<small>위</small></span>';
       }
       // 어제 같은 시각 대비 (순위 화면과 같은 규칙: 좋아지면 ▲ 빨강, 나빠지면 ▼ 파랑, 200위 밖이 끼면 계단 수 대신 글자)
       function rkDeltaInfo(c, p) {
@@ -3398,6 +3467,7 @@ TEMPLATE = """
       }
 
       safeUpdate(rkRenderPins);   // 처음 화면: 서버가 실어 보낸 정보로 한 번 그림
+      safeUpdate(rkRenderHint);
 
       async function refresh() {
         // 서버가 느려졌을 때 응답 없는 요청이 쌓이지 않도록 20초가 넘으면 포기하고 재시도 흐름으로 넘김
@@ -3463,6 +3533,8 @@ TEMPLATE = """
             updateVisitorStats(data.recent_visitor_stats);
             updateCountBadge('badge-visitor-window-yesterday', data.visitor_window_comparison_yesterday);
             updateCountBadge('badge-visitor-window-week', data.visitor_window_comparison_week);
+            RANK_HINT = data.rank_hint || null;
+            safeUpdate(rkRenderHint);
             updateNewReturningBar(data.new_returning);
             safeUpdate(() => updateSalesPace(data.sales_pace));
             safeUpdate(() => updateLastPayment(data.last_payment));
@@ -4773,7 +4845,10 @@ def get_visitor_window_comparison(now: datetime, window_minutes: int, days_ago: 
     if not target_end or not target_start:
         return None
     target_value = max(target_end["total_visit"] - target_start["total_visit"], 0)
-    return _build_comparison(current_stats["recent_count"], target_value, label)
+    comp = _build_comparison(current_stats["recent_count"], target_value, label)
+    comp["base"] = target_value        # 비교 기준(그날 같은 시간 30분 방문자수)과 증감률 숫자: '순위 힌트' 판단에 씀
+    comp["pct"] = round(comp["diff"] / target_value * 100, 1) if target_value > 0 else None
+    return comp
 
 
 def get_hourly_visitor_breakdown(target_date: "date", max_hour: int = 23) -> list:
@@ -6842,6 +6917,26 @@ def get_rank_pins_panel():
         return None
 
 
+_rank_hint_error_logged = False
+
+
+def get_rank_hint(now, comp_yesterday, comp_week):
+    """30분 화면의 '방문자 변화 원인 힌트'. 방문자가 어제 같은 시간보다 20% 이상 늘거나 줄었을 때만 값이 있고,
+    그 외(변화가 작음, 지정 키워드 없음, 순위 기록이 오래됨, 읽기 오류)에는 None - 화면의 다른 부분에는 영향을 주지 않습니다."""
+    global _rank_hint_error_logged
+    if rank_pins is None or not comp_yesterday:
+        return None
+    try:
+        if rank_pins.hint_trigger(comp_yesterday) is None:
+            return None            # 방문자 변화가 작은 평소에는 순위 데이터를 읽지도 않음
+        return rank_pins.build_hint(get_rank_pins_panel(), comp_yesterday, comp_week, now)
+    except Exception as e:  # 힌트 때문에 대시보드가 멈추면 안 되므로 모든 예외를 삼킴
+        if not _rank_hint_error_logged:
+            _rank_hint_error_logged = True
+            print(f"방문자 원인 힌트 꺼짐(계산 오류): {type(e).__name__}")
+        return None
+
+
 def pins_as_script_json(panel) -> str:
     """<script> 안에 그대로 넣어도 안전한 JSON (키워드·상품명에 </script> 같은 글자가 있어도 깨지지 않게)"""
     return (
@@ -7189,7 +7284,12 @@ def api_today():
 @app.route("/api/recent")
 @login_required
 def api_recent():
-    return jsonify(cached_api_result(("recent",), lambda: get_live_snapshot("recent")))
+    snapshot = cached_api_result(("recent",), lambda: get_live_snapshot("recent"))
+    out = dict(snapshot)
+    out["rank_hint"] = get_rank_hint(
+        datetime.now(KST), snapshot.get("visitor_window_comparison_yesterday"), snapshot.get("visitor_window_comparison_week")
+    )
+    return jsonify(out)
 
 
 @app.route("/api/refund-details")
@@ -7437,6 +7537,9 @@ def render_period_page(
         next_update=next_update,
         refresh_seconds=refresh_seconds,
         rank_pins_json=pins_as_script_json(get_rank_pins_panel() if period == "today" else None),
+        rank_hint_json=pins_as_script_json(
+            get_rank_hint(now, visitor_window_comparison_yesterday, visitor_window_comparison_week) if period == "recent" else None
+        ),
     )
 
 

@@ -140,3 +140,142 @@ def build_panel(ids, payload, label_fn=None):
             "out_n": r.get("out_n") or 0, "n": r.get("n") or 0,
         })
     return panel
+
+
+# ---------------------------------------------------------------- 30분 화면: 방문자 변화 원인 힌트
+# 30분 방문자가 어제 같은 시간보다 크게 늘거나 줄었을 때만, 지정한 관심 키워드의 최근 순위 변화를 한 줄로 알려 줍니다.
+# 평소(변화가 작을 때)에는 아무것도 내지 않아서 화면이 복잡해지지 않습니다. 순위 데이터는 읽기만 합니다.
+HINT_MIN_BASE = 30          # 어제 같은 시간 방문자가 이보다 적으면 비율이 흔들려서 판단하지 않음
+HINT_PCT = 20.0             # 어제 같은 시간 대비 이 % 이상 늘거나 줄었을 때만 힌트를 냄
+HINT_LOOKBACK = 3           # 지금 순위를 직전 몇 시간의 순위와 비교하는지
+HINT_MAX_AGE_HOURS = 3.0    # 순위 기록이 이보다 오래됐으면 힌트를 내지 않음(낡은 값으로 원인을 말하면 오해를 부름)
+HINT_MIN_MOVE = 2           # 이 순위 이상 움직였거나 색 단계(순조로움~심각)가 바뀐 것만 '변했다'고 봄
+HINT_MAX_SHOWN = 3          # 화면에 이름까지 보여 주는 키워드 수(나머지는 '외 N개')
+OUT_RANK = 201              # 200위 밖은 201위로 보고 비교
+
+
+def rank_tier(v):
+    """순위 -> 색 단계 1~5 (순위 화면·오늘 화면과 같은 규칙: 3·12·20·40위 경계, 200위 밖은 5단계)"""
+    if v <= 3:
+        return 1
+    if v <= 12:
+        return 2
+    if v <= 20:
+        return 3
+    if v <= 40:
+        return 4
+    return 5
+
+
+def _spark_val(x):
+    """순위 그래프 값 -> 순위 숫자(200위 밖은 201, 측정 없음은 None)"""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    if x > 0:
+        return int(x)
+    if x < 0:
+        return OUT_RANK
+    return None
+
+
+def _cell(v):
+    return {"r": None, "o": 1} if v >= OUT_RANK else {"r": v, "o": 0}
+
+
+def _naive(dt):
+    return dt.replace(tzinfo=None) if getattr(dt, "tzinfo", None) else dt
+
+
+def _pct_text(p):
+    return "%.1f%%" % abs(p)
+
+
+def hint_trigger(comp):
+    """방문자 변화가 힌트를 낼 만큼 큰지만 먼저 판단(순위 데이터를 읽기 전에 거르는 용도).
+    큰 변화면 (방향, 증감률%, 어제 같은 시간 방문자, 증감 인원), 아니면 None."""
+    if not comp or not isinstance(comp, dict):
+        return None
+    base, pct, diff = comp.get("base"), comp.get("pct"), comp.get("diff")
+    if any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in (base, pct, diff)):
+        return None
+    if base < HINT_MIN_BASE:
+        return None
+    pct = round(float(pct), 1)
+    if abs(pct) < HINT_PCT:
+        return None
+    return ("down" if pct < 0 else "up"), pct, base, diff
+
+
+def build_hint(panel, comp, comp_week, now):
+    """panel: build_panel 결과(지정 키워드의 순위), comp: 어제 같은 시간 대비 30분 방문자 비교(base·diff·pct·pct_str),
+    comp_week: 1주일 전 비교(없어도 됨), now: 지금 시각.
+    힌트를 낼 상황이 아니면 None. 낼 때는 화면에 그대로 그릴 수 있는 값을 돌려줍니다."""
+    if not panel or not panel.get("items"):
+        return None
+    trig = hint_trigger(comp)
+    if trig is None:
+        return None
+    direction, pct, base, diff = trig
+
+    as_of = panel.get("as_of")
+    try:
+        asof_dt = datetime.fromisoformat(str(as_of))
+        age_h = (_naive(now) - _naive(asof_dt)).total_seconds() / 3600.0
+    except (TypeError, ValueError):
+        return None
+    if age_h > HINT_MAX_AGE_HOURS:
+        return None
+
+    measured, moved = 0, []
+    items = panel["items"]
+    for it in items:
+        sp = it.get("spark") or []
+        if len(sp) < 2:
+            continue
+        cur_v = _spark_val(sp[-1])
+        if cur_v is None:                                   # 이번 정각 측정이 없는 키워드는 판단에서 뺌
+            continue
+        prev = [v for v in (_spark_val(x) for x in sp[-1 - HINT_LOOKBACK:-1]) if v is not None]
+        if not prev:
+            continue
+        measured += 1
+        if direction == "down":
+            ref = min(prev)                                  # 직전 몇 시간 중 가장 좋았던 순위
+            gap = cur_v - ref
+            hit = gap >= HINT_MIN_MOVE or rank_tier(cur_v) > rank_tier(ref)
+        else:
+            ref = max(prev)                                  # 직전 몇 시간 중 가장 나빴던 순위
+            gap = ref - cur_v
+            hit = gap >= HINT_MIN_MOVE or rank_tier(cur_v) < rank_tier(ref)
+        if hit and gap > 0:
+            moved.append({"id": it.get("id"), "keyword": it.get("keyword") or "", "a": _cell(ref), "b": _cell(cur_v), "gap": gap})
+    if measured == 0:
+        return None
+    moved.sort(key=lambda m: (-m["gap"], m["keyword"]))
+
+    cur_count = int(base + diff)
+    word = "적어요" if direction == "down" else "많아요"
+    headline = "30분 방문자 %s명, 어제 같은 시간(%s명)보다 %s %s" % (format(cur_count, ","), format(int(base), ","), _pct_text(pct), word)
+    week_text = ""
+    if isinstance(comp_week, dict) and comp_week.get("pct_str") and comp_week.get("pct_str") != "비교 불가":
+        week_text = "1주일 전 같은 시간 대비 %s" % comp_week["pct_str"]
+    n = len(moved)
+    if direction == "down":
+        level = "alert" if n else "notice"
+        badge = "순위 하락" if n else "순위는 그대로"
+        verdict = ("관심 키워드 %d개의 순위가 최근 %d시간 안에 떨어졌어요." % (n, HINT_LOOKBACK)) if n else \
+                  "관심 키워드 순위는 떨어지지 않았어요. 순위 말고 다른 원인(광고, 이벤트, 외부 유입 등)을 살펴보세요."
+        basis = "직전 %d시간 중 가장 좋았던 순위와 비교" % HINT_LOOKBACK
+    else:
+        level = "ok" if n else "quiet"
+        badge = "순위 상승" if n else "순위는 그대로"
+        verdict = ("관심 키워드 %d개의 순위가 최근 %d시간 안에 올랐어요." % (n, HINT_LOOKBACK)) if n else \
+                  "관심 키워드 순위는 변하지 않았어요. 광고나 이벤트, 외부 유입 영향일 수 있어요."
+        basis = "직전 %d시간 중 가장 나빴던 순위와 비교" % HINT_LOOKBACK
+    return {
+        "show": True, "dir": direction, "level": level, "badge": badge,
+        "headline": headline, "week_text": week_text, "verdict": verdict, "basis": basis,
+        "as_of_label": panel.get("as_of_label") or "",
+        "items": [{k: m[k] for k in ("id", "keyword", "a", "b")} for m in moved[:HINT_MAX_SHOWN]],
+        "more": max(0, n - HINT_MAX_SHOWN), "moved_n": n, "measured": measured, "total": len(items),
+    }
