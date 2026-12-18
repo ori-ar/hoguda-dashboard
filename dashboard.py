@@ -1100,8 +1100,16 @@ TEMPLATE = """
   .forecast-note { font-size: 11px; color: var(--fc-sub); margin-top: 6px; line-height: 1.5; }
   .forecast-note div { margin-top: 2px; }
   .inflow-table th, .inflow-table td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .inflow-table { overflow: visible; }   /* 표 자체가 overflow:hidden 이면 안쪽의 '이름 칸 왼쪽 고정'이 듣지 않음(옆으로 미는 건 바깥 .table-scroll 이 맡음) */
+  .inflow-table th, .inflow-table td { padding-left: 10px; padding-right: 10px; }
   .inflow-table th:not(:first-child), .inflow-table td:not(:first-child) { text-align: right; }
   .inflow-table td:first-child { white-space: normal; word-break: break-all; }
+  /* 증감률은 금액 아래 줄로 내려 열 폭을 줄이고, 옆으로 밀어 볼 때도 경로 이름 칸은 왼쪽에 붙어 있게 함 */
+  .inflow-table td .inflow-delta { display: block; font-size: 12px; }
+  .inflow-table th { white-space: normal; line-height: 1.35; vertical-align: bottom; }
+  .inflow-table th:not(:first-child) { min-width: 64px; }
+  .inflow-table th:first-child, .inflow-table td:first-child { min-width: 104px; position: sticky; left: 0; z-index: 1; background: var(--bg-card); }
+  .inflow-table th:first-child, .inflow-table tr.inflow-total td:first-child { background: var(--table-header-bg); }
   .inflow-table tr.inflow-total td { font-weight: 700; background: var(--table-header-bg); }
   .inflow-delta.up { color: #047a38; }
   .inflow-delta.down { color: #b3202f; }
@@ -1645,11 +1653,11 @@ TEMPLATE = """
             <summary>자세히 보기: 매출·건당 금액 표</summary>
             <div class="table-scroll">
               <table class="inflow-table">
-                <thead><tr><th>유입경로</th><th>주문 건수</th><th>매출</th><th>건당 금액</th><th id="inflowCompareHead">비교일 건당 금액</th></tr></thead>
-                <tbody id="inflowStatsBody"><tr><td colspan="5">불러오는 중…</td></tr></tbody>
+                <thead><tr><th>유입경로</th><th>주문 건수</th><th>매출</th><th id="inflowSameHead">비교일 같은 시각 매출</th><th>건당 금액</th><th id="inflowCompareHead">비교일 건당 금액</th></tr></thead>
+                <tbody id="inflowStatsBody"><tr><td colspan="6">불러오는 중…</td></tr></tbody>
               </table>
             </div>
-            <div class="inflow-note">건수는 주문번호 기준(평균 객단가와 같은 방식)입니다. 위 막대의 눈금은 비교일의 같은 시각(정시)까지의 건수이고, 변화가 10% 미만이거나 3건 미만이면 '비슷'으로 봅니다. '건당 금액'의 높음·낮음은 오늘 전체 평균보다 10% 이상 높거나 낮은 경우예요. 표의 비교일 건당 금액은 하루 전체 기준이라 건수·매출은 직접 비교하지 않고, 주문이 5건 미만인 경로는 증감률을 표시하지 않습니다. 한 주문 안의 상품들이 서로 다른 경로로 잡히면 경로별로 각각 세어져서, 경로별 건수의 합이 '전체'보다 몇 건 많을 수 있어요.</div>
+            <div class="inflow-note">건수는 주문번호 기준(평균 객단가와 같은 방식)입니다. 위 막대의 눈금은 비교일의 같은 시각(정시)까지의 건수이고, 변화가 10% 미만이거나 3건 미만이면 '비슷'으로 봅니다. '건당 금액'의 높음·낮음은 오늘 전체 평균보다 10% 이상 높거나 낮은 경우예요. 표의 '같은 시각 매출'은 비교일의 오늘과 같은 시각(정시)까지의 매출이라 지금까지의 오늘 매출과 바로 맞대어 볼 수 있고(괄호는 오늘 매출의 증감률), '비교일 건당 금액'만 하루 전체 기준입니다. 주문이 5건 미만인 경로는 증감률을 표시하지 않습니다. 한 주문 안의 상품들이 서로 다른 경로로 잡히면 경로별로 각각 세어져서, 경로별 건수의 합이 '전체'보다 몇 건 많을 수 있어요.</div>
           </details>
         </div>
       </div>
@@ -3477,7 +3485,7 @@ TEMPLATE = """
         if (!data) {
           const tr = document.createElement('tr');
           const td = document.createElement('td');
-          td.colSpan = 5;
+          td.colSpan = 6;
           td.textContent = '계산하지 못했어요 (다른 화면은 정상이에요)';
           tr.appendChild(td);
           body.appendChild(tr);
@@ -3485,6 +3493,8 @@ TEMPLATE = """
         }
         const head = document.getElementById('inflowCompareHead');
         if (head) head.textContent = (compareLabel ? compareLabel + ' ' : '비교일 ') + '건당 금액';
+        const sameHead = document.getElementById('inflowSameHead');
+        if (sameHead) sameHead.textContent = (compareLabel ? compareLabel + ' ' : '비교일 ') + '같은 시각 매출';
         function addRow(r, isTotal) {
           const tr = document.createElement('tr');
           if (isTotal) tr.className = 'inflow-total';
@@ -3492,13 +3502,29 @@ TEMPLATE = """
             r.name,
             r.orders.toLocaleString() + '건',
             r.revenue.toLocaleString() + '원',
-            r.avg === null ? '-' : r.avg.toLocaleString() + '원',
           ];
           cells.forEach((text) => {
             const td = document.createElement('td');
             td.textContent = text;
             tr.appendChild(td);
           });
+          // 비교일의 오늘과 같은 시각(정시)까지의 매출 — 하루 전체가 아니라 같은 시간 길이끼리 맞댄 값
+          const tdSame = document.createElement('td');
+          if (r.cmp_revenue === null || r.cmp_revenue === undefined) {
+            tdSame.textContent = '-';
+          } else {
+            tdSame.textContent = r.cmp_revenue.toLocaleString() + '원';
+            if (r.revenue_pct !== null && r.revenue_pct !== undefined) {
+              const d = document.createElement('span');
+              d.className = 'inflow-delta ' + (r.revenue_pct > 0 ? 'up' : (r.revenue_pct < 0 ? 'down' : ''));
+              d.textContent = ' (' + (r.revenue_pct > 0 ? '▲ +' : (r.revenue_pct < 0 ? '▼ ' : '± ')) + r.revenue_pct + '%)';
+              tdSame.appendChild(d);
+            }
+          }
+          tr.appendChild(tdSame);
+          const tdAvg = document.createElement('td');
+          tdAvg.textContent = r.avg === null ? '-' : r.avg.toLocaleString() + '원';
+          tr.appendChild(tdAvg);
           const tdCmp = document.createElement('td');
           if (r.compare_avg === null || r.compare_avg === undefined) {
             tdCmp.textContent = '-';
@@ -3518,7 +3544,7 @@ TEMPLATE = """
         if (data.rows.length === 0) {
           const tr = document.createElement('tr');
           const td = document.createElement('td');
-          td.colSpan = 5;
+          td.colSpan = 6;
           td.textContent = '아직 결제가 없어요';
           tr.appendChild(td);
           body.appendChild(tr);
@@ -7167,7 +7193,8 @@ def get_inflow_order_stats(start_iso, end_iso, compare_start_iso, compare_end_is
     (건수·매출은 하루가 다 지난 날과 진행 중인 오늘을 직접 비교할 수 없어서).
 
     compare_same_end_iso 를 주면(비교일의 '오늘과 같은 시각'까지) 흐름 막대 화면용 'flow' 도 함께 돌려줍니다:
-    경로별 비교일 같은 시각까지의 건수(눈금), 건수 증감(up/down/flat/new/None), 오늘 전체 평균 건당 금액 대비 단계(high/same/low/None)."""
+    경로별 비교일 같은 시각까지의 건수(눈금), 건수 증감(up/down/flat/new/None), 오늘 전체 평균 건당 금액 대비 단계(high/same/low/None).
+    표의 각 줄(rows·total)에도 비교일 같은 시각까지의 매출 'cmp_revenue' 와 매출 증감률 'revenue_pct'(주문이 5건 미만이면 None)를 붙입니다."""
     group_expr = "COALESCE(inflow_path, '(알 수 없음)')"
     sql = f"""
         SELECT {group_expr} AS grp, COUNT(DISTINCT order_id), COALESCE(SUM({ADJUSTED_AMOUNT_SQL}), 0) AS revenue
@@ -7190,12 +7217,15 @@ def get_inflow_order_stats(start_iso, end_iso, compare_start_iso, compare_end_is
         cur.execute(total_sql, (compare_start_iso, compare_end_iso))
         c_total_orders, c_total_revenue = cur.fetchone()
         same_map, same_total_orders = None, None
+        same_rev_map, same_total_revenue = {}, None
         if compare_same_end_iso:
-            # 비교일의 같은 시각까지(예: 어제 00:00~20:00)의 경로별 건수 — 오늘의 건수와 공정하게 맞대어 보기 위한 값
+            # 비교일의 같은 시각까지(예: 어제 00:00~20:00)의 경로별 건수·매출 — 오늘과 공정하게 맞대어 보기 위한 값
             cur.execute(sql, (compare_start_iso, compare_same_end_iso))
-            same_map = {name: orders for name, orders, _ in cur.fetchall()}
+            same_rows = cur.fetchall()
+            same_map = {name: orders for name, orders, _ in same_rows}
+            same_rev_map = {name: revenue for name, _, revenue in same_rows}
             cur.execute(total_sql, (compare_start_iso, compare_same_end_iso))
-            same_total_orders = cur.fetchone()[0]
+            same_total_orders, same_total_revenue = cur.fetchone()
     finally:
         conn.close()
 
@@ -7208,6 +7238,12 @@ def get_inflow_order_stats(start_iso, end_iso, compare_start_iso, compare_end_is
             return None
         return round((today_avg - compare_avg) / compare_avg * 100, 1)
 
+    def same_time(orders, revenue, s_orders, s_revenue):
+        """비교일 같은 시각까지의 매출과 증감률. 같은 시각 자료를 받지 않았으면 키를 아예 붙이지 않음."""
+        if same_map is None:
+            return {}
+        return {"cmp_revenue": int(s_revenue or 0), "revenue_pct": _inflow_revenue_pct(revenue, s_revenue, orders, s_orders)}
+
     top = today_rows[:limit]
     rest = today_rows[limit:]
     top_names = {name for name, _, _ in top}
@@ -7216,19 +7252,24 @@ def get_inflow_order_stats(start_iso, end_iso, compare_start_iso, compare_end_is
         c_orders, c_revenue = compare_map.get(name, (0, 0))
         a, ca = avg(orders, revenue), avg(c_orders, c_revenue)
         rows.append({"name": name, "orders": orders, "revenue": revenue, "avg": a,
-                     "compare_avg": ca, "avg_pct": pct(a, ca, orders)})
+                     "compare_avg": ca, "avg_pct": pct(a, ca, orders),
+                     **same_time(orders, revenue, (same_map or {}).get(name, 0), same_rev_map.get(name, 0))})
     if rest:
         orders = sum(o for _, o, _ in rest)
         revenue = sum(r for _, _, r in rest)
         c_orders = sum(o for n, (o, _) in compare_map.items() if n not in top_names)
         c_revenue = sum(r for n, (_, r) in compare_map.items() if n not in top_names)
         a, ca = avg(orders, revenue), avg(c_orders, c_revenue)
+        s_orders = sum(o for n, o in (same_map or {}).items() if n not in top_names)
+        s_revenue = sum(r for n, r in same_rev_map.items() if n not in top_names)
         rows.append({"name": "기타", "orders": orders, "revenue": revenue, "avg": a,
-                     "compare_avg": ca, "avg_pct": pct(a, ca, orders)})
+                     "compare_avg": ca, "avg_pct": pct(a, ca, orders),
+                     **same_time(orders, revenue, s_orders, s_revenue)})
 
     t_avg, c_avg = avg(total_orders, total_revenue), avg(c_total_orders, c_total_revenue)
     total = {"name": "전체", "orders": total_orders, "revenue": total_revenue, "avg": t_avg,
-             "compare_avg": c_avg, "avg_pct": pct(t_avg, c_avg, total_orders)}
+             "compare_avg": c_avg, "avg_pct": pct(t_avg, c_avg, total_orders),
+             **same_time(total_orders, total_revenue, same_total_orders, same_total_revenue)}
     result = {"total": total, "rows": rows}
     if same_map is not None:
         result["flow"] = _inflow_flow(today_rows, same_map, total_orders, same_total_orders, t_avg)
@@ -7251,6 +7292,13 @@ def _inflow_trend(orders, cmp_orders):
     if abs(pct) < INFLOW_FLAT_PCT or abs(diff) < INFLOW_FLAT_ABS:
         return pct, "flat"
     return pct, ("up" if diff > 0 else "down")
+
+
+def _inflow_revenue_pct(revenue, cmp_revenue, orders, cmp_orders):
+    """비교일 같은 시각 대비 매출 증감률(%). 양쪽 주문이 모두 5건 미만이거나 비교 매출이 0이면 None(판단하지 않음)."""
+    if max(int(orders or 0), int(cmp_orders or 0)) < INFLOW_MIN_ORDERS_FOR_DELTA or not cmp_revenue:
+        return None
+    return round((int(revenue or 0) - cmp_revenue) / cmp_revenue * 100, 1)
 
 
 def _inflow_level(avg, total_avg, orders):
