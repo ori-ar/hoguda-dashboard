@@ -164,8 +164,11 @@ def ad_daily(ad, start_s, end_s):
 def ad_first_day(ad):
     """수집된 데이터가 시작되는 날(없으면 None). 이 날 이전은 '데이터 없음', 이후에 행이 없으면 '광고 활동 없음(0)'."""
     best = None
-    for table in ("daily_campaign", "hourly", "snapshots"):
-        r = ad.execute("SELECT MIN(stat_date) FROM %s" % table).fetchone()
+    for table in ("daily_campaign", "hourly", "snapshots", "daily_cover"):
+        try:
+            r = ad.execute("SELECT MIN(stat_date) FROM %s" % table).fetchone()
+        except sqlite3.Error:                               # 예전 수집기가 만든 파일에는 daily_cover 가 아직 없을 수 있음
+            continue
         if r and r[0] and (best is None or r[0] < best):
             best = r[0]
     return best

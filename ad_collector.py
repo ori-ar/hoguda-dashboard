@@ -17,7 +17,8 @@
   venv\\Scripts\\python ad_collector.py setup          처음 한 번: 키 입력·저장 + 예약 작업 등록 + 첫 수집
   venv\\Scripts\\python ad_collector.py setup --visible  붙여넣기가 잘 안 될 때: 입력값이 보이는 방식으로 설정
   venv\\Scripts\\python ad_collector.py status         수집 상태와 쌓인 숫자 요약
-  venv\\Scripts\\python ad_collector.py backfill 14    과거 14일치 채우기 (선택, 최대 90일)
+  venv\\Scripts\\python ad_collector.py history 365    과거 1년치 '일별 합계'만 빠르게 채우기 (선택, 최대 730일, 7~10분)
+  venv\\Scripts\\python ad_collector.py backfill 7     최근 7일치 시간대별·광고그룹·소재까지 채우기 (선택, 최대 90일)
   venv\\Scripts\\python ad_collector.py auto           (예약 작업이 매시 45분에 실행) 시간별 수집 + 하루 한 번 보정
   venv\\Scripts\\python ad_collector.py hourly         시간별 수집만 한 번
   venv\\Scripts\\python ad_collector.py daily [일수]    일별 보정(기본 최근 3일) + 광고그룹·소재(상품) 단위 수집
@@ -63,6 +64,9 @@ PUBLISH_MINUTE = 42          # 네이버가 끝난 시간을 공개하는 시각
 DAILY_AFTER_HOUR = 4         # 하루 한 번 보정은 새벽 4시 이후 첫 실행에서
 RECONCILE_DAYS = 3           # 보정 때 다시 받는 최근 일수 (무효 클릭 제거 등 늦은 정정 반영)
 MAX_BACKFILL_DAYS = 90
+MAX_HISTORY_DAYS = 730       # 네이버가 일별 합계를 주는 기간(공식 안내: 2년)
+HOURLY_KEEP_DAYS = 7         # 시간대별 숫자는 네이버가 쇼핑검색 캠페인에 최근 7일까지만 제공
+HISTORY_GIVE_UP = 6          # 연속으로 이만큼 못 받으면 '더 오래된 날짜는 안 준다'고 보고 멈춤
 LOCK_STALE_SECS = 3 * 3600
 LOG_MAX_BYTES = 2_000_000
 
@@ -487,6 +491,8 @@ CREATE TABLE IF NOT EXISTS daily_ad (
 CREATE INDEX IF NOT EXISTS ix_daily_ad_group ON daily_ad(adgroup_id, stat_date);
 CREATE TABLE IF NOT EXISTS runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, started_at TEXT, finished_at TEXT, ok INTEGER, calls INTEGER, note TEXT);
+CREATE TABLE IF NOT EXISTS daily_cover (
+  stat_date TEXT PRIMARY KEY, fetched_at TEXT);
 """
 
 
@@ -732,7 +738,7 @@ def run_hourly(api, db, ctx):
 
 
 # ---------------------------------------------------------------- 일별 보정 + 광고그룹·소재(상품) 단위
-def reconcile_day(api, db, day, camps, errors, deep=True):
+def reconcile_day(api, db, day, camps, errors, deep=True, hourly=True):
     """하루치를 다시 받아 덮어쓴다. 늦게 정정되는 숫자(무효 클릭 제거 등)를 반영하는 장치."""
     ds = day.isoformat()
     fetched = now_kst().isoformat(timespec="seconds")
@@ -751,7 +757,10 @@ def reconcile_day(api, db, day, camps, errors, deep=True):
     replace_rows(db, "daily_campaign", ds, "campaign_id", ok_ids, rows,
                  ["stat_date", "campaign_id", "imp", "clk", "cost", "fetched_at"])
     rep["camp"] = sum3(tot.get(c, (0, 0, 0)) for c in ok_ids)
-    store_hourly(api, db, day, tot, ok_ids, errors)
+    if len(ok_ids) == len(cids):                            # 모든 캠페인을 받은 날은 '받아 둔 날'로 표시(활동이 0인 날도 구분됨)
+        db.execute("INSERT OR REPLACE INTO daily_cover (stat_date, fetched_at) VALUES (?, ?)", (ds, fetched))
+    if hourly:
+        store_hourly(api, db, day, tot, ok_ids, errors)
 
     if deep:
         groups = [g for g in load_groups(db) if g["campaign_id"] in ctype]      # 삭제된 캠페인의 그룹은 제외
@@ -832,6 +841,87 @@ def daily_due(db):
     return now.hour >= DAILY_AFTER_HOUR and meta_get(db, "daily_done_date") != now.date().isoformat()
 
 
+def run_history(api, db, ctx, days):
+    """과거 일별 합계(캠페인 단위)만 빠르게 채운다. 하루에 호출 2번 안팎이라 1년치도 몇 분이면 끝난다.
+    시간대별·광고그룹·소재는 받지 않는다. 이미 받아 둔 날은 건너뛰므로 중간에 멈췄다가 다시 실행해도 이어진다."""
+    errors = ctx["errors"]
+    calls0 = api.calls
+    camps = fetch_campaigns(api, db)
+    if not camps:
+        raise CollectError("사용 중인 캠페인이 없습니다.")
+    cids = [c["id"] for c in camps]
+    today = now_kst().date()
+    have = {r[0] for r in db.execute("SELECT stat_date FROM daily_cover")}
+    todo = [today - timedelta(days=i) for i in range(1, days + 1)]
+    todo = [d for d in todo if d.isoformat() not in have]
+    say("과거 %d일 중 아직 없는 %d일을 받습니다. (일별 합계만 · 예상 %d분)" % (days, len(todo), max(1, int(len(todo) * 1.3 / 60 + 0.5))))
+    if not todo:
+        say("받을 날이 없습니다. 이미 모두 채워져 있습니다.")
+        return "과거 채우기 완료(새로 받은 날 0일)"
+    done = partial = miss_run = 0
+    block = []
+    oldest_ok = None
+    t0 = time.time()
+    try:
+        for n, day in enumerate(todo, 1):
+            ds = day.isoformat()
+            tot, ok_ids, _comp, _cyc = fetch_totals(api, cids, day, errors, "캠페인")
+            if not ok_ids:                                  # 한 곳도 못 받음
+                miss_run += 1
+                if miss_run >= HISTORY_GIVE_UP:
+                    say("  %s 부근부터 연속 %d일을 받지 못해 여기서 멈춥니다. (네이버가 이보다 오래된 숫자는 주지 않는 것으로 보입니다)"
+                        % (ds, miss_run))
+                    break
+                continue
+            miss_run = 0
+            rows = [(ds, c, tot[c][0], tot[c][1], tot[c][2], now_kst().isoformat(timespec="seconds"))
+                    for c in ok_ids if c in tot and any(tot[c])]
+            replace_rows(db, "daily_campaign", ds, "campaign_id", ok_ids, rows,
+                         ["stat_date", "campaign_id", "imp", "clk", "cost", "fetched_at"])
+            if len(ok_ids) == len(cids):
+                db.execute("INSERT OR REPLACE INTO daily_cover (stat_date, fetched_at) VALUES (?, ?)",
+                           (ds, now_kst().isoformat(timespec="seconds")))
+                done += 1
+                oldest_ok = ds if oldest_ok is None or ds < oldest_ok else oldest_ok
+            else:
+                partial += 1                                # 일부 캠페인만 받은 날: 다음에 다시 시도됨
+            db.commit()
+            block.append((ds,) + sum3(tot.get(c, (0, 0, 0)) for c in ok_ids))
+            if len(block) >= 30 or n == len(todo):
+                say("  %s ~ %s (%d일) 노출 %s / 클릭 %s / 광고비 %s원  [%d/%d]" % (
+                    block[-1][0][2:].replace("-", "."), block[0][0][2:].replace("-", "."), len(block),
+                    fmt(sum(b[1] for b in block)), fmt(sum(b[2] for b in block)), fmt(sum(b[3] for b in block)), n, len(todo)))
+                block = []
+    except KeyboardInterrupt:
+        db.commit()
+        say("중간에 멈췄습니다. %d일치까지 저장됐습니다. 같은 명령을 다시 실행하면 이어서 받습니다." % done)
+        raise
+    if block:
+        say("  %s ~ %s (%d일) 노출 %s / 클릭 %s / 광고비 %s원" % (
+            block[-1][0][2:].replace("-", "."), block[0][0][2:].replace("-", "."), len(block),
+            fmt(sum(b[1] for b in block)), fmt(sum(b[2] for b in block)), fmt(sum(b[3] for b in block))))
+    db.commit()
+    # 월별 합계: 검색광고 화면의 월별 보고서와 맞춰 보는 용도
+    first = db.execute("SELECT MIN(stat_date) FROM daily_cover").fetchone()[0]
+    if first:
+        say("")
+        say("월별 합계 (※ 검색광고 화면의 같은 달 숫자와 비교해 보세요. 디스플레이 광고와 이미 지운 캠페인은 빠져 있습니다)")
+        for ym, d_n, a, b, c in db.execute(
+                "SELECT substr(stat_date,1,7), COUNT(DISTINCT stat_date), SUM(imp), SUM(clk), SUM(cost) FROM daily_campaign "
+                "WHERE stat_date >= ? GROUP BY 1 ORDER BY 1", (first,)):
+            say("  %s  노출 %s / 클릭 %s / 광고비 %s원" % (ym, fmt(a), fmt(b), fmt(c)))
+    ctx["status"]["history"] = {"at": now_kst().isoformat(timespec="seconds"), "days": done, "partial": partial,
+                                "oldest": first, "calls": api.calls - calls0, "secs": int(time.time() - t0),
+                                "errors": errors[:5]}
+    msg = "과거 채우기 완료(새로 받은 날 %d일, 가장 오래된 날 %s)" % (done, first or "-")
+    if partial:
+        msg += " · 일부만 받은 날 %d일(다시 실행하면 이어서 받음)" % partial
+    if errors:
+        msg += " · 일부 조회 실패 %d건(collector.log 참고)" % len(errors)
+    say(msg)
+    return msg
+
+
 def run_backfill(api, db, ctx, days):
     errors = ctx["errors"]
     calls0 = api.calls
@@ -839,10 +929,12 @@ def run_backfill(api, db, ctx, days):
     refresh_catalog(api, db, camps, errors)
     today = now_kst().date()
     say("과거 %d일치를 채웁니다. (일 단위 + 시간대별 + 광고그룹·소재, 하루에 1~2분)" % days)
+    if days > HOURLY_KEEP_DAYS:
+        say("※ 시간대별 숫자는 네이버가 최근 %d일까지만 줍니다. 그보다 오래된 날은 일별·광고그룹·소재 숫자만 받습니다." % HOURLY_KEEP_DAYS)
     done = 0
     try:
         for i in range(1, days + 1):
-            rep = reconcile_day(api, db, today - timedelta(days=i), camps, errors, deep=True)
+            rep = reconcile_day(api, db, today - timedelta(days=i), camps, errors, deep=True, hourly=(i <= HOURLY_KEEP_DAYS))
             say_day(rep)
             done += 1
     except KeyboardInterrupt:
@@ -1378,6 +1470,15 @@ def main(argv):
         if cmd == "daily":
             return run_job("daily", lambda a, d, c: run_daily(a, d, c, days))
         return run_job("backfill", lambda a, d, c: run_backfill(a, d, c, days))
+    if cmd == "history":
+        try:
+            days = int(argv[2]) if len(argv) > 2 else 365
+        except ValueError:
+            days = 0
+        if not 1 <= days <= MAX_HISTORY_DAYS:
+            out("일수는 1~%d 사이의 숫자로 적어 주세요. 예: python ad_collector.py history 365" % MAX_HISTORY_DAYS)
+            return 2
+        return run_job("history", lambda a, d, c: run_history(a, d, c, days))
     if cmd == "status":
         return cmd_status()
     if cmd == "schedule":
