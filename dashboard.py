@@ -5152,6 +5152,79 @@ def get_visitor_window_comparison(now: datetime, window_minutes: int, days_ago: 
     return comp
 
 
+# ---------------------------------------------------------------- '순위 힌트' 전용: 수집이 끝난 30분 구간만으로 하는 방문자 비교
+# 방문자 기록은 정각(:00·:30)보다 몇 초~1분쯤 늦게 들어옵니다. 지금 시각 기준으로 "30분 전"을 잡으면, 새 기록이 들어오기 직전
+# 약 1분 동안 시작과 끝이 같은 기록이 되어 '0명 / 어제보다 100% 적음'이 되고(어제는 완성된 구간), 순위 하락 멘트까지 잘못 뜹니다.
+# 그래서 힌트는 지금 시각이 아니라 '가장 최근에 실제로 들어온 기록'을 기준으로 앞뒤 구간을 잡고, 어제·1주일 전도 같은 칸을 찾아 비교합니다.
+HINT_VISIT_MAX_AGE_MIN = 45     # 가장 최근 방문자 기록이 이보다 오래됐으면(수집이 끊김) 판단하지 않음 - 낡은 값으로 원인을 말하면 오해를 부름
+HINT_VISIT_SPAN_TOL_MIN = 5     # 구간 양 끝 기록이 정확히 30분 간격이 아니어도 이 정도까지는 같은 구간으로 봄
+HINT_VISIT_CMP_TOL_MIN = 10     # 어제·1주일 전에서 '같은 칸' 기록을 찾을 때 허용하는 어긋남
+HINT_VISIT_END_CANDIDATES = 6   # 맨 끝 기록이 손으로 한 번 더 수집한 것처럼 칸이 아닐 때를 위해, 최근 몇 개까지 끝 기록 후보로 봄
+
+
+def _parse_visit_dt(text):
+    try:
+        return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%S")
+    except (TypeError, ValueError):
+        return None
+
+
+def _nearest_visitor_snapshot(cur, target, tol_minutes):
+    """target(한국 시각, 시간대 없음)에 가장 가까운 방문자 기록 (시각, 누적 방문자). 허용 범위 밖이면 None."""
+    lo = (target - timedelta(minutes=tol_minutes)).strftime("%Y-%m-%dT%H:%M:%S")
+    hi = (target + timedelta(minutes=tol_minutes)).strftime("%Y-%m-%dT%H:%M:%S")
+    cur.execute("SELECT checked_at, total_visit FROM visitor_snapshots WHERE checked_at >= ? AND checked_at <= ?", (lo, hi))
+    best = None
+    for checked_at, total in cur.fetchall():
+        at = _parse_visit_dt(checked_at)
+        if at is None:
+            continue
+        gap = abs((at - target).total_seconds())
+        if best is None or gap < best[0]:
+            best = (gap, at, total or 0)
+    return (best[1], best[2]) if best else None
+
+
+def get_settled_visitor_comparison(now: datetime, days_ago: int, label: str, window_minutes: int = 30) -> dict:
+    """'순위 힌트'용 방문자 비교: 가장 최근에 수집이 끝난 window_minutes분 구간의 방문자수를 days_ago일 전 같은 칸과 비교.
+    get_visitor_window_comparison과 같은 모양(label·diff·diff_str·pct_str + base·pct)을 돌려주며, 아래에 해당하면 None(판단 보류):
+      - 방문자 기록이 없거나, 가장 최근 기록이 HINT_VISIT_MAX_AGE_MIN분보다 오래됨(수집이 끊김)
+      - 그 기록의 window_minutes분 전 기록이 없음(구간이 길어져 방문자가 부풀려 보이는 것을 막음)
+      - 비교일의 같은 칸 기록이 없음"""
+    sync_visitor_snapshots()
+    now_naive = now.replace(tzinfo=None)
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute("SELECT checked_at, total_visit FROM visitor_snapshots ORDER BY checked_at DESC LIMIT ?", (HINT_VISIT_END_CANDIDATES,))
+        candidates = cur.fetchall()
+        for checked_at, end_total in candidates:
+            end_dt = _parse_visit_dt(checked_at)
+            if end_dt is None:
+                continue
+            if (now_naive - end_dt).total_seconds() / 60.0 > HINT_VISIT_MAX_AGE_MIN:
+                return None                                   # 더 오래된 후보는 볼 필요 없음
+            start = _nearest_visitor_snapshot(cur, end_dt - timedelta(minutes=window_minutes), HINT_VISIT_SPAN_TOL_MIN)
+            if not start:
+                continue                                      # 이 기록은 칸이 아님(손으로 한 번 더 수집 등) -> 한 칸 앞의 기록으로
+            current_value = max((end_total or 0) - start[1], 0)
+            shift = timedelta(days=days_ago)
+            t_end = _nearest_visitor_snapshot(cur, end_dt - shift, HINT_VISIT_CMP_TOL_MIN)
+            if not t_end:
+                return None
+            t_start = _nearest_visitor_snapshot(cur, t_end[0] - timedelta(minutes=window_minutes), HINT_VISIT_SPAN_TOL_MIN)
+            if not t_start:
+                return None
+            target_value = max(t_end[1] - t_start[1], 0)
+            comp = _build_comparison(current_value, target_value, label)
+            comp["base"] = target_value
+            comp["pct"] = round(comp["diff"] / target_value * 100, 1) if target_value > 0 else None
+            return comp
+        return None
+    finally:
+        conn.close()
+
+
 def get_hourly_visitor_breakdown(target_date: "date", max_hour: int = 23) -> list:
     """target_date 하루치, 시간대별 방문자 증가량(그 시간대 동안 늘어난 수).
     30분 간격 스냅샷 중 각 시간대의 마지막 관측값을 뽑아서, 그 앞 시간대
@@ -7438,15 +7511,19 @@ def get_rank_pins_panel():
 _rank_hint_error_logged = False
 
 
-def get_rank_hint(now, comp_yesterday, comp_week):
+def get_rank_hint(now):
     """30분 화면의 '방문자 변화 원인 힌트'. 방문자가 어제 같은 시간보다 20% 이상 늘거나 줄었을 때만 값이 있고,
-    그 외(변화가 작음, 지정 키워드 없음, 순위 기록이 오래됨, 읽기 오류)에는 None - 화면의 다른 부분에는 영향을 주지 않습니다."""
+    그 외(변화가 작음, 지정 키워드 없음, 순위 기록이 오래됨, 읽기 오류)에는 None - 화면의 다른 부분에는 영향을 주지 않습니다.
+    방문자 비교는 화면 카드의 값을 빌려 쓰지 않고, 수집이 끝난 구간만으로 여기서 새로 계산합니다(get_settled_visitor_comparison):
+    방문자 기록이 정각보다 늦게 들어오는 동안 '0명, 어제보다 100% 적음'으로 잘못 판단하는 일을 막기 위해서입니다."""
     global _rank_hint_error_logged
-    if rank_pins is None or not comp_yesterday:
+    if rank_pins is None:
         return None
     try:
-        if rank_pins.hint_trigger(comp_yesterday) is None:
+        comp_yesterday = get_settled_visitor_comparison(now, 1, "어제")
+        if not comp_yesterday or rank_pins.hint_trigger(comp_yesterday) is None:
             return None            # 방문자 변화가 작은 평소에는 순위 데이터를 읽지도 않음
+        comp_week = get_settled_visitor_comparison(now, 7, "1주일 전")
         return rank_pins.build_hint(get_rank_pins_panel(), comp_yesterday, comp_week, now)
     except Exception as e:  # 힌트 때문에 대시보드가 멈추면 안 되므로 모든 예외를 삼킴
         if not _rank_hint_error_logged:
@@ -7805,9 +7882,7 @@ def api_today():
 def api_recent():
     snapshot = cached_api_result(("recent",), lambda: get_live_snapshot("recent"))
     out = dict(snapshot)
-    out["rank_hint"] = get_rank_hint(
-        datetime.now(KST), snapshot.get("visitor_window_comparison_yesterday"), snapshot.get("visitor_window_comparison_week")
-    )
+    out["rank_hint"] = get_rank_hint(datetime.now(KST))
     return jsonify(out)
 
 
@@ -8052,9 +8127,7 @@ def render_period_page(
         next_update=next_update,
         refresh_seconds=refresh_seconds,
         rank_pins_json=pins_as_script_json(get_rank_pins_panel() if period == "today" else None),
-        rank_hint_json=pins_as_script_json(
-            get_rank_hint(now, visitor_window_comparison_yesterday, visitor_window_comparison_week) if period == "recent" else None
-        ),
+        rank_hint_json=pins_as_script_json(get_rank_hint(now) if period == "recent" else None),
     )
 
 
