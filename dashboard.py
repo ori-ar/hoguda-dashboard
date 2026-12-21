@@ -1515,7 +1515,7 @@ TEMPLATE = """
     <div class="card visitor-stats" style="order: 5;">
       <div class="label">30분간 방문자수</div>
       <div class="value" id="recentVisitorValue">{% if recent_visitor_stats and recent_visitor_stats.recent_count is not none %}{{ fmt_count(recent_visitor_stats.recent_count) }}{% else %}-{% endif %}</div>
-      <div class="count" id="recentVisitorCount">{% if recent_visitor_stats and recent_visitor_stats.recent_count is not none %}확인: {{ recent_visitor_stats.checked_at }}{% elif recent_visitor_stats %}기준 데이터가 아직 부족해요{% else %}아직 수집된 데이터가 없어요{% endif %}</div>
+      <div class="count" id="recentVisitorCount">{% if recent_visitor_stats and recent_visitor_stats.recent_count is not none %}확인: {{ recent_visitor_stats.checked_at }}{% elif recent_visitor_stats and recent_visitor_stats.stale %}방문자 수집이 늦어지고 있어요 (마지막 확인: {{ recent_visitor_stats.checked_at }}){% elif recent_visitor_stats %}기준 데이터가 아직 부족해요{% else %}아직 수집된 데이터가 없어요{% endif %}</div>
       {% if visitor_window_comparison_yesterday %}
       <div id="badge-visitor-window-yesterday" class="compare-badge {{ 'up' if visitor_window_comparison_yesterday.diff >= 0 else 'down' }}">
         {{ visitor_window_comparison_yesterday.label }} 대비 {{ visitor_window_comparison_yesterday.pct_str }} ({{ visitor_window_comparison_yesterday.diff_str }}명)
@@ -3144,7 +3144,7 @@ TEMPLATE = """
         }
         if (stats.recent_count === null || stats.recent_count === undefined) {
           valueEl.textContent = '-';
-          countEl.textContent = '기준 데이터가 아직 부족해요';
+          countEl.textContent = stats.stale ? '방문자 수집이 늦어지고 있어요 (마지막 확인: ' + stats.checked_at + ')' : '기준 데이터가 아직 부족해요';
           return;
         }
         animateValueTo('recentVisitorValue', stats.recent_count, formatCountHTML);
@@ -5063,13 +5063,19 @@ def _sync_visitor_snapshots_impl():
 
 
 def get_recent_visitor_stats(window_minutes: int = 30) -> dict:
-    """우리 쪽 visitor_snapshots(외부 DB에서 동기화해둔 이력)에서, 최근
-    window_minutes분 사이 늘어난 방문자수를 계산.
+    """우리 쪽 visitor_snapshots(외부 DB에서 동기화해둔 이력)에서, 가장 최근에 수집이 끝난
+    window_minutes분 구간 사이 늘어난 방문자수를 계산.
     (스토어명은 무시 - 지금은 호구다 데이터만 들어온다고 가정. 경쟁사 비교는
     나중에 재설계 예정) 이력이 아직 없으면 None 반환.
 
+    구간은 '지금 시각 기준 30분 전'이 아니라 '가장 최근에 실제로 들어온 기록'과 그 30분 전 기록으로 잡습니다.
+    방문자 기록은 정각보다 몇 초~1분쯤 늦게 들어오므로, 지금 시각 기준으로 잡으면 새 기록이 들어오기 직전
+    약 1분 동안 시작과 끝이 같은 기록이 되어 '0명'으로 보이기 때문입니다(_settled_visitor_window 참고).
+    수집이 오래 끊겼으면(stale) recent_count는 None이고 stale=True 로 알립니다.
+
     자정을 넘나드는 구간이어도 안전하도록, 매일 리셋되는 today_visit이 아니라
-    계속 누적되기만 하는 total_visit의 차이로 증가분을 계산합니다."""
+    계속 누적되기만 하는 total_visit의 차이로 증가분을 계산합니다.
+    checked_at·today_visit·total_visit 은 항상 가장 최근 기록의 값입니다('오늘 누적 방문자' 카드가 이 값을 씀)."""
     sync_visitor_snapshots()
 
     conn = get_connection()
@@ -5082,27 +5088,19 @@ def get_recent_visitor_stats(window_minutes: int = 30) -> dict:
         return None
     latest_checked_at, latest_today, latest_total = latest
 
-    # 실제 기록 시각이 정각/30분에서 몇 초씩 늦게 찍히는 경우가 있어서(예: 11:30:02),
-    # 기준시각을 정확히 30분 전으로 잡으면 그 몇 초 차이로 "<=" 비교에 안 걸려 한 주기를
-    # 통째로 건너뛰는 문제가 생김. 30초 유예를 둬서 이런 지연을 흡수함.
-    cutoff = (datetime.now(KST) - timedelta(minutes=window_minutes) + timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%S")
-    cur.execute(
-        "SELECT checked_at, total_visit FROM visitor_snapshots WHERE checked_at <= ? ORDER BY checked_at DESC LIMIT 1",
-        (cutoff,),
-    )
-    prev = cur.fetchone()
+    win = _settled_visitor_window(cur, datetime.now(KST).replace(tzinfo=None), window_minutes)
     conn.close()
 
     recent_count = None
-    if prev:
-        _, prev_total = prev
-        recent_count = max((latest_total or 0) - (prev_total or 0), 0)
+    if win["status"] == "ok":
+        recent_count = max(win["end_total"] - win["start_total"], 0)
 
     return {
         "checked_at": latest_checked_at,
         "recent_count": recent_count,
         "today_visit": latest_today,
         "total_visit": latest_total,
+        "stale": win["status"] == "stale",
     }
 
 
@@ -5137,25 +5135,15 @@ def get_visitor_cumulative_comparison(now: datetime, days_ago: int, label: str) 
 
 
 def get_visitor_window_comparison(now: datetime, window_minutes: int, days_ago: int, label: str) -> dict:
-    """'N분간 방문자수' 카드용: D일 전 같은 시간대의 같은 폭(window_minutes) 증가량과 비교."""
-    current_stats = get_recent_visitor_stats(window_minutes)
-    if not current_stats or current_stats.get("recent_count") is None:
-        return None
-    target_end = get_visitor_snapshot_before(now - timedelta(days=days_ago))
-    target_start = get_visitor_snapshot_before(now - timedelta(days=days_ago, minutes=window_minutes))
-    if not target_end or not target_start:
-        return None
-    target_value = max(target_end["total_visit"] - target_start["total_visit"], 0)
-    comp = _build_comparison(current_stats["recent_count"], target_value, label)
-    comp["base"] = target_value        # 비교 기준(그날 같은 시간 30분 방문자수)과 증감률 숫자: '순위 힌트' 판단에 씀
-    comp["pct"] = round(comp["diff"] / target_value * 100, 1) if target_value > 0 else None
-    return comp
+    """'N분간 방문자수' 카드용: D일 전 같은 칸의 같은 폭(window_minutes) 증가량과 비교.
+    '순위 힌트'와 같은 값이 나오도록 같은 계산(get_settled_visitor_comparison)에 맡깁니다."""
+    return get_settled_visitor_comparison(now, days_ago, label, window_minutes)
 
 
-# ---------------------------------------------------------------- '순위 힌트' 전용: 수집이 끝난 30분 구간만으로 하는 방문자 비교
+# ---------------------------------------------------------------- 수집이 끝난 30분 구간만으로 하는 방문자 비교 ('30분간 방문자수' 카드와 '순위 힌트'가 함께 씀)
 # 방문자 기록은 정각(:00·:30)보다 몇 초~1분쯤 늦게 들어옵니다. 지금 시각 기준으로 "30분 전"을 잡으면, 새 기록이 들어오기 직전
 # 약 1분 동안 시작과 끝이 같은 기록이 되어 '0명 / 어제보다 100% 적음'이 되고(어제는 완성된 구간), 순위 하락 멘트까지 잘못 뜹니다.
-# 그래서 힌트는 지금 시각이 아니라 '가장 최근에 실제로 들어온 기록'을 기준으로 앞뒤 구간을 잡고, 어제·1주일 전도 같은 칸을 찾아 비교합니다.
+# 그래서 지금 시각이 아니라 '가장 최근에 실제로 들어온 기록'을 기준으로 앞뒤 구간을 잡고, 어제·1주일 전도 같은 칸을 찾아 비교합니다.
 HINT_VISIT_MAX_AGE_MIN = 45     # 가장 최근 방문자 기록이 이보다 오래됐으면(수집이 끊김) 판단하지 않음 - 낡은 값으로 원인을 말하면 오해를 부름
 HINT_VISIT_SPAN_TOL_MIN = 5     # 구간 양 끝 기록이 정확히 30분 간격이 아니어도 이 정도까지는 같은 구간으로 봄
 HINT_VISIT_CMP_TOL_MIN = 10     # 어제·1주일 전에서 '같은 칸' 기록을 찾을 때 허용하는 어긋남
@@ -5185,44 +5173,60 @@ def _nearest_visitor_snapshot(cur, target, tol_minutes):
     return (best[1], best[2]) if best else None
 
 
+def _settled_visitor_window(cur, now_naive, window_minutes):
+    """가장 최근에 수집이 끝난 window_minutes분 구간. 돌려주는 값은 status 와(ok일 때) 구간 끝 기록의 시각·누적, 시작 기록의 누적.
+      ok     : 구간을 찾음
+      none   : 방문자 기록이 하나도 없음
+      stale  : 가장 최근 기록이 HINT_VISIT_MAX_AGE_MIN분보다 오래됨(수집이 끊김)
+      short  : 최근 기록들 중 window_minutes분 전 기록이 있는 것이 없음(구간이 길어져 방문자가 부풀려 보이는 것을 막으려고 계산하지 않음)"""
+    cur.execute("SELECT checked_at, total_visit FROM visitor_snapshots ORDER BY checked_at DESC LIMIT ?", (HINT_VISIT_END_CANDIDATES,))
+    candidates = cur.fetchall()
+    if not candidates:
+        return {"status": "none"}
+    newest_dt = _parse_visit_dt(candidates[0][0])
+    if newest_dt is not None and (now_naive - newest_dt).total_seconds() / 60.0 > HINT_VISIT_MAX_AGE_MIN:
+        return {"status": "stale"}                            # 가장 최근 기록부터 낡았으면 수집이 끊긴 것
+    for checked_at, end_total in candidates:
+        end_dt = _parse_visit_dt(checked_at)
+        if end_dt is None:
+            continue
+        if (now_naive - end_dt).total_seconds() / 60.0 > HINT_VISIT_MAX_AGE_MIN:
+            break                                             # 이보다 오래된 후보로는 '최근 30분'을 말할 수 없음
+        start = _nearest_visitor_snapshot(cur, end_dt - timedelta(minutes=window_minutes), HINT_VISIT_SPAN_TOL_MIN)
+        if not start:
+            continue                                          # 이 기록은 칸이 아님(손으로 한 번 더 수집 등) -> 한 칸 앞의 기록으로
+        return {"status": "ok", "end_dt": end_dt, "end_total": end_total or 0, "start_total": start[1]}
+    return {"status": "short"}
+
+
 def get_settled_visitor_comparison(now: datetime, days_ago: int, label: str, window_minutes: int = 30) -> dict:
-    """'순위 힌트'용 방문자 비교: 가장 최근에 수집이 끝난 window_minutes분 구간의 방문자수를 days_ago일 전 같은 칸과 비교.
-    get_visitor_window_comparison과 같은 모양(label·diff·diff_str·pct_str + base·pct)을 돌려주며, 아래에 해당하면 None(판단 보류):
+    """가장 최근에 수집이 끝난 window_minutes분 구간의 방문자수를 days_ago일 전 같은 칸과 비교.
+    (label·diff·diff_str·pct_str + base·pct) 모양으로 돌려주며, 아래에 해당하면 None(판단 보류):
       - 방문자 기록이 없거나, 가장 최근 기록이 HINT_VISIT_MAX_AGE_MIN분보다 오래됨(수집이 끊김)
-      - 그 기록의 window_minutes분 전 기록이 없음(구간이 길어져 방문자가 부풀려 보이는 것을 막음)
+      - 그 기록의 window_minutes분 전 기록이 없음
       - 비교일의 같은 칸 기록이 없음"""
     sync_visitor_snapshots()
     now_naive = now.replace(tzinfo=None)
     conn = get_connection()
     try:
         cur = conn.cursor()
-        cur.execute("SELECT checked_at, total_visit FROM visitor_snapshots ORDER BY checked_at DESC LIMIT ?", (HINT_VISIT_END_CANDIDATES,))
-        candidates = cur.fetchall()
-        for checked_at, end_total in candidates:
-            end_dt = _parse_visit_dt(checked_at)
-            if end_dt is None:
-                continue
-            if (now_naive - end_dt).total_seconds() / 60.0 > HINT_VISIT_MAX_AGE_MIN:
-                return None                                   # 더 오래된 후보는 볼 필요 없음
-            start = _nearest_visitor_snapshot(cur, end_dt - timedelta(minutes=window_minutes), HINT_VISIT_SPAN_TOL_MIN)
-            if not start:
-                continue                                      # 이 기록은 칸이 아님(손으로 한 번 더 수집 등) -> 한 칸 앞의 기록으로
-            current_value = max((end_total or 0) - start[1], 0)
-            shift = timedelta(days=days_ago)
-            t_end = _nearest_visitor_snapshot(cur, end_dt - shift, HINT_VISIT_CMP_TOL_MIN)
-            if not t_end:
-                return None
-            t_start = _nearest_visitor_snapshot(cur, t_end[0] - timedelta(minutes=window_minutes), HINT_VISIT_SPAN_TOL_MIN)
-            if not t_start:
-                return None
-            target_value = max(t_end[1] - t_start[1], 0)
-            comp = _build_comparison(current_value, target_value, label)
-            comp["base"] = target_value
-            comp["pct"] = round(comp["diff"] / target_value * 100, 1) if target_value > 0 else None
-            return comp
-        return None
+        win = _settled_visitor_window(cur, now_naive, window_minutes)
+        if win["status"] != "ok":
+            return None
+        current_value = max(win["end_total"] - win["start_total"], 0)
+        t_end = _nearest_visitor_snapshot(cur, win["end_dt"] - timedelta(days=days_ago), HINT_VISIT_CMP_TOL_MIN)
+        if not t_end:
+            return None
+        t_start = _nearest_visitor_snapshot(cur, t_end[0] - timedelta(minutes=window_minutes), HINT_VISIT_SPAN_TOL_MIN)
+        if not t_start:
+            return None
+        target_value = max(t_end[1] - t_start[1], 0)
     finally:
         conn.close()
+    comp = _build_comparison(current_value, target_value, label)
+    comp["base"] = target_value        # 비교 기준(그날 같은 칸 30분 방문자수)과 증감률 숫자: '순위 힌트' 판단에 씀
+    comp["pct"] = round(comp["diff"] / target_value * 100, 1) if target_value > 0 else None
+    return comp
 
 
 def get_hourly_visitor_breakdown(target_date: "date", max_hour: int = 23) -> list:
