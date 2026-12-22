@@ -64,6 +64,12 @@ app.secret_key = hashlib.sha256(DASHBOARD_PASSWORD.encode("utf-8")).hexdigest()
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
 app.config["SESSION_REFRESH_EACH_REQUEST"] = True
 
+# 로그인 쿠키 이름을 이 대시보드 전용으로 지정.
+# 브라우저는 쿠키를 포트별로 나누지 않아서(lcmall.iptime.org:3000 과 lcmall.iptime.org:다른포트가 한 보관함을 씀),
+# 같은 서버 PC에서 도는 다른 Flask 앱(광고 툴 등)과 기본 이름 'session'을 같이 쓰면 서로의 로그인 쿠키를 덮어써서
+# 계속 로그아웃됩니다. 예전 'session' 쿠키는 다른 앱 것일 수 있으므로 일부러 지우지 않고 그냥 무시합니다.
+app.config["SESSION_COOKIE_NAME"] = "hoguda_dashboard_session"
+
 # ---------------------------------------------------------------------------
 # 서버 부하 진단/완화 (Waitress "Task queue depth" 경고 대응)
 # ---------------------------------------------------------------------------
