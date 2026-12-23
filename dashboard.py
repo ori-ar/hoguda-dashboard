@@ -1067,10 +1067,29 @@ TEMPLATE = """
   .hm-meta { grid-column: 2 / -1; font-size: 12px; color: var(--lv-fg); font-variant-numeric: tabular-nums; line-height: 1.45; }
   .hm-empty { margin: 10px 0 0; font-size: 15px; font-weight: 600; color: var(--text-primary); line-height: 1.5; text-wrap: balance; }
   .hm-note { margin-top: 10px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
-  @media (min-width: 700px) {
+  /* 보통 PC 폭: 카드가 가로로 넓게 펼쳐지므로 한 줄에 모두 표시 */
+  @media (min-width: 700px) and (max-width: 1799px) {
     .pace-grid-hm { grid-template-columns: 1fr 1fr; }
     .hm-row { grid-template-columns: 28px minmax(150px, 230px) minmax(120px, 1fr) 64px 120px 52px; grid-template-areas: "rank name bar count vs chg"; column-gap: 14px; padding: 8px 0; }
     .hm-meta { margin-top: -2px; }
+  }
+  /* 아주 넓은 PC 화면: 인기 기종 카드를 오른쪽에 세로로 길게 (상단 카드 맨 위 ~ 판매 속도 점검 끝 높이).
+     카드가 좁은 세로 칸이라 줄은 휴대폰과 같은 두 줄 배치를 그대로 쓴다.
+     section·pace-grid는 배치에서만 빠지고(display: contents) 안의 카드가 바깥 격자에 직접 놓인다.
+     모든 칸은 내용 높이만큼만 차지한다(늘리지 않음) - 마지막 빈 줄(1fr)이 오른쪽 카드가 더 길 때의 남는 높이를 받아서
+     왼쪽 카드들 사이 간격이 벌어지지 않는다. */
+  @media (min-width: 1800px) {
+    .recent-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) clamp(360px, 20vw, 480px); column-gap: 16px;
+                  grid-template-rows: auto auto auto auto auto 1fr; align-items: start; margin-bottom: 32px; }
+    .recent-top > .cards { grid-column: 1 / 3; grid-row: 1; }
+    .recent-top > .rkh-wrap { grid-column: 1 / 3; grid-row: 2; }
+    .recent-top > section { display: contents; }
+    .recent-top > section > h2 { grid-column: 1 / 3; grid-row: 3; margin-top: 0; }   /* 격자 안에서는 바깥 여백이 겹쳐 합쳐지지 않으므로, 예전(32px로 합쳐짐)과 같도록 위 여백을 뺀다 */
+    .recent-top .pace-grid { display: contents; }
+    .recent-top #paceCard { grid-column: 1; grid-row: 4; }
+    .recent-top #gapCard { grid-column: 2; grid-row: 4; }
+    .recent-top .pace-foot { grid-column: 1 / 3; grid-row: 5; }
+    .recent-top #hotCard { grid-column: 3; grid-row: 1 / 7; }
   }
   .pace-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12px; }
   .pace-now { font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; line-height: 1.5; }
@@ -1455,6 +1474,7 @@ TEMPLATE = """
   </div>
   {% endif %}
 
+  {% if page == 'recent' %}<div class="recent-top">{% endif %}
   <div class="cards{% if page == 'recent' %} cards-recent{% endif %}">
     <div class="card total"{% if page == 'recent' %} style="order: 1;"{% endif %}>
       <div class="label">{{ period_label }} 총매출{% if page == 'recent' %} <span class="live-badge small"><span class="live-dot"></span>LIVE</span>{% endif %}</div>
@@ -1782,7 +1802,7 @@ TEMPLATE = """
       <div class="rkh-foot"><span><span id="rkHintAsof"></span><span class="rkh-how" id="rkHintBasis"></span></span><a class="rkh-link" href="/rank?pins=1">키워드 순위 보기</a></div>
     </div>
   </div>
-  <section aria-labelledby="paceTitle">
+  <section aria-labelledby="paceTitle" role="region">
     <h2 id="paceTitle">판매 속도 점검</h2>
     <div class="pace-grid pace-grid-hm">
       <div class="pace-card" id="paceCard" data-level="loading">
@@ -1817,6 +1837,7 @@ TEMPLATE = """
     <div class="pace-foot" id="paceFoot">평소 = 지난 4주 같은 요일·같은 시각의 30분 중간값이에요.</div>
     <div class="sr-only" role="status" aria-live="polite" id="paceLive"></div>
   </section>
+  </div>
   {% endif %}
 
   {% if page == 'recent' %}
