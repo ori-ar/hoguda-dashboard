@@ -1039,13 +1039,39 @@ TEMPLATE = """
   .usual-line .usual-text { line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
   .usual-note { margin: -4px 0 10px; font-size: 12px; color: var(--text-faint); line-height: 1.5; }
   .usual-note:empty { display: none; }
-  .hot-list { list-style: none; margin: 6px 0 0; padding: 0; }
-  .hot-list li { padding: 8px 0; border-top: 1px solid var(--border-light); }
-  .hot-list li:first-child { border-top: 0; padding-top: 2px; }
-  .hot-list li.hot-name { font-size: 15px; font-weight: 600; padding: 2px 0 0; border-top: 0; }
-  .hot-name { font-size: 16px; font-weight: 700; color: var(--text-primary); word-break: keep-all; overflow-wrap: break-word; }
-  .hot-meta { margin-top: 2px; font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; line-height: 1.5; }
-  .hot-meta b { color: var(--lv-fg, var(--text-primary)); font-weight: 700; }
+  /* ---- 인기 기종 TOP5 + 지금 뜨는 기종 (30분 화면). 급증 표시는 카드의 data-level 색(--lv-*)을 따라감 ---- */
+  .pace-grid-hm .hm-card { grid-column: 1 / -1; word-break: keep-all; overflow-wrap: break-word; }
+  .hm-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 4px; }
+  .hm-range { margin-top: 2px; font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .hm-range span + span { margin-left: 10px; }
+  .hm-list { list-style: none; margin: 10px 0 0; padding: 0; }
+  .hm-list:empty, .hm-range:empty, .hm-empty:empty, .hm-note:empty { display: none; }
+  .hm-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) 96px 40px; grid-template-areas: "rank name count count" ". bar vs chg";
+    column-gap: 8px; row-gap: 5px; align-items: center; padding: 9px 0; border-top: 1px solid var(--border-light); }
+  .hm-row:first-child { border-top: 0; padding-top: 2px; }
+  .hm-rank { grid-area: rank; font-size: 15px; font-weight: 700; color: var(--text-secondary); text-align: center; font-variant-numeric: tabular-nums; }
+  .hm-row:nth-child(-n+3) .hm-rank { color: var(--text-primary); }
+  .hm-name { grid-area: name; font-size: 15px; font-weight: 700; color: var(--text-primary); line-height: 1.35; }
+  .hm-hot { margin-left: 6px; vertical-align: 1px; display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--lv-bg); color: var(--lv-fg); }
+  .hm-count { grid-area: count; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+  .hm-count small { font-size: 12px; font-weight: 500; color: var(--text-secondary); margin-left: 1px; }
+  .hm-bar { grid-area: bar; height: 8px; border-radius: 4px; background: var(--if-track); overflow: hidden; }
+  .hm-bar i { display: block; height: 100%; border-radius: 4px; background: var(--if-bar-2); }
+  .hm-row.is-hot .hm-bar i { background: var(--lv-bar); }
+  .hm-row.is-extra-start { border-top: 1px dashed var(--text-faint2); margin-top: 2px; }
+  .hm-vs { grid-area: vs; font-size: 12px; color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; text-align: right; }
+  .hm-vs.more { color: var(--if-up); font-weight: 700; }
+  .hm-chg { grid-area: chg; min-width: 34px; font-size: 12px; font-weight: 700; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+  .hm-chg.up { color: var(--if-up); }
+  .hm-chg.new { color: var(--if-bar-1); }
+  .hm-meta { grid-column: 2 / -1; font-size: 12px; color: var(--lv-fg); font-variant-numeric: tabular-nums; line-height: 1.45; }
+  .hm-empty { margin: 10px 0 0; font-size: 15px; font-weight: 600; color: var(--text-primary); line-height: 1.5; text-wrap: balance; }
+  .hm-note { margin-top: 10px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+  @media (min-width: 700px) {
+    .pace-grid-hm { grid-template-columns: 1fr 1fr; }
+    .hm-row { grid-template-columns: 28px minmax(150px, 230px) minmax(120px, 1fr) 64px 120px 52px; grid-template-areas: "rank name bar count vs chg"; column-gap: 14px; padding: 8px 0; }
+    .hm-meta { margin-top: -2px; }
+  }
   .pace-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12px; }
   .pace-now { font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; line-height: 1.5; }
   .pace-foot { margin-top: 8px; font-size: 12px; color: var(--text-faint); line-height: 1.5; }
@@ -1062,12 +1088,6 @@ TEMPLATE = """
     #gapSub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .pace-hint { margin-top: 3px; font-size: 12px; line-height: 1.45; }
     .pace-card[data-level="fast"] .pace-hint, .pace-card[data-level="normal"] .pace-hint, .pace-card[data-level="ok"] .pace-hint { display: none; }
-    .hot-list { margin-top: 2px; }
-    .hot-list li { padding: 5px 0; }
-    .hot-list li:first-child { padding-top: 1px; }
-    .hot-name { font-size: 15px; }
-    .hot-list li.hot-name { font-size: 14px; padding: 1px 0 0; }
-    .hot-meta { font-size: 12px; }
     .pace-foot { margin-top: 6px; font-size: 11.5px; }
   }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
@@ -1764,7 +1784,7 @@ TEMPLATE = """
   </div>
   <section aria-labelledby="paceTitle">
     <h2 id="paceTitle">판매 속도 점검</h2>
-    <div class="pace-grid">
+    <div class="pace-grid pace-grid-hm">
       <div class="pace-card" id="paceCard" data-level="loading">
         <div class="pace-head">
           <span class="pace-badge"><span class="pace-dot" aria-hidden="true"></span><span id="paceBadge">불러오는 중…</span></span>
@@ -1783,17 +1803,18 @@ TEMPLATE = """
         <div class="pace-sub" id="gapSub"></div>
         <div class="pace-hint" id="gapHint"></div>
       </div>
-      <div class="pace-card" id="hotCard" data-level="loading">
-        <div class="pace-head">
+      <div class="pace-card hm-card" id="hotCard" data-level="loading">
+        <div class="hm-head">
           <span class="pace-badge"><span class="pace-dot" aria-hidden="true"></span><span id="hotBadge">불러오는 중…</span></span>
-          <span class="pace-title">지금 뜨는 기종 (최근 60분)</span>
+          <span class="pace-title">인기 기종 TOP5 (최근 3시간)</span>
         </div>
-        <ul class="hot-list" id="hotList"></ul>
-        <div class="pace-sub" id="hotSub"></div>
-        <div class="pace-hint" id="hotHint"></div>
+        <div class="hm-range" id="hotRange"></div>
+        <ol class="hm-list" id="hotList" aria-label="최근 3시간 인기 기종 순위"></ol>
+        <p class="hm-empty" id="hotEmpty"></p>
+        <div class="hm-note" id="hotNote"></div>
       </div>
     </div>
-    <div class="pace-foot" id="paceFoot">평소 = 지난 4주 같은 요일·같은 시각의 30분 중간값. 뜨는 기종은 지난 28일 같은 시각대와 비교해요.</div>
+    <div class="pace-foot" id="paceFoot">평소 = 지난 4주 같은 요일·같은 시각의 30분 중간값이에요.</div>
     <div class="sr-only" role="status" aria-live="polite" id="paceLive"></div>
   </section>
   {% endif %}
@@ -2812,43 +2833,146 @@ TEMPLATE = """
         setText('usualNote', note);
       }
 
-      // ===== 지금 뜨는 기종 (30분 화면) =====
+      // ===== 인기 기종 TOP5 + 지금 뜨는 기종 (30분 화면) =====
       let lastHotNames = null;
+      function hotVsText(r) {
+        if (r.vs === null || r.vs === undefined || r.ratio === null || r.ratio === undefined) return '';
+        if (r.vs === 'same') return '평소 수준';
+        if (r.ratio >= 10) return '평소의 10배 이상';
+        return '평소의 ' + r.ratio.toFixed(1) + '배';
+      }
+      function hotChangeInfo(ch) {
+        if (!ch) return { text: '', label: '', cls: '' };
+        if (ch.dir === 'up') return { text: '▲' + ch.n, label: '순위 ' + ch.n + '계단 상승', cls: 'up' };
+        if (ch.dir === 'down') return { text: '▼' + ch.n, label: '순위 ' + ch.n + '계단 하락', cls: 'down' };
+        if (ch.dir === 'new') return { text: '신규', label: '직전 3시간에는 순위 밖이었음', cls: 'new' };
+        return { text: '–', label: '순위 변동 없음', cls: '' };
+      }
+      function hotRow(r, maxCount, hotWindowMin) {
+        const li = document.createElement('li');
+        li.className = 'hm-row' + (r.hot ? ' is-hot' : '');
+        const rank = document.createElement('span');
+        rank.className = 'hm-rank';
+        rank.textContent = (r.rank === null || r.rank === undefined) ? '-' : String(r.rank);
+        const name = document.createElement('span');
+        name.className = 'hm-name';
+        name.setAttribute('translate', 'no');
+        name.appendChild(document.createTextNode(r.model));
+        if (r.hot) {
+          const pill = document.createElement('span');
+          pill.className = 'hm-hot';
+          pill.textContent = '급증';
+          name.appendChild(pill);
+        }
+        const count = document.createElement('span');
+        count.className = 'hm-count';
+        count.appendChild(document.createTextNode(String(r.count)));
+        const unit = document.createElement('small');
+        unit.textContent = '건';
+        count.appendChild(unit);
+        const bar = document.createElement('span');
+        bar.className = 'hm-bar';
+        bar.setAttribute('aria-hidden', 'true');
+        const fill = document.createElement('i');
+        fill.style.width = (maxCount > 0 ? Math.max(3, Math.round(r.count / maxCount * 100)) : 0) + '%';
+        bar.appendChild(fill);
+        const vs = document.createElement('span');
+        vs.className = 'hm-vs' + (r.vs === 'more' ? ' more' : '');
+        vs.textContent = hotVsText(r);
+        const info = hotChangeInfo(r.change);
+        const chg = document.createElement('span');
+        chg.className = 'hm-chg' + (info.cls ? ' ' + info.cls : '');
+        chg.textContent = info.text;
+        if (info.label) chg.setAttribute('aria-label', info.label);
+        li.appendChild(rank);
+        li.appendChild(name);
+        li.appendChild(count);
+        li.appendChild(bar);
+        li.appendChild(vs);
+        li.appendChild(chg);
+        if (r.hot) {
+          const meta = document.createElement('div');
+          meta.className = 'hm-meta';
+          meta.textContent = '최근 ' + hotWindowMin + '분 ' + r.hot.count + '건, 평소 시간당 약 ' + r.hot.expected + '건(약 ' + Math.round(r.hot.ratio) + '배)';
+          li.appendChild(meta);
+        }
+        return li;
+      }
       function updateHotModels(h) {
         const card = document.getElementById('hotCard');
         if (!card) return;
         const list = document.getElementById('hotList');
+        const range = document.getElementById('hotRange');
         list.textContent = '';
-        if (!h) {
+        range.textContent = '';
+        setText('hotEmpty', '');
+        setText('hotNote', '');
+        if (!h || !h.rank) {
           setCardLevel('hotCard', 'unknown');
           setText('hotBadge', '계산 불가');
-          setText('hotSub', '');
-          setText('hotHint', '지금 뜨는 기종을 계산하지 못했어요. 다른 화면은 정상이에요.');
+          setText('hotEmpty', '인기 기종을 계산하지 못했어요. 다른 화면은 정상이에요.');
           return;
         }
-        let sub = '';
-        let hint = '';
-        if (h.state === 'hot') {
+        const rk = h.rank;
+        if (h.state === 'stale' || rk.state === 'stale') {
+          setCardLevel('hotCard', 'stale');
+          setText('hotBadge', '동기화 지연');
+          setText('hotEmpty', '마지막 동기화가 늦어져서 판단을 보류했어요.');
+          return;
+        }
+        const rows = rk.rows || [];
+        const extra = rk.extra || [];
+        const isHot = h.state === 'hot';
+        const held = rk.state === 'few' || rk.state === 'flat';
+
+        const s1 = document.createElement('span');
+        s1.textContent = rk.start + ' ~ ' + rk.end;
+        range.appendChild(s1);
+        const s2 = document.createElement('span');
+        s2.textContent = '기종 주문 ' + rk.total + '건' + (rows.length ? ' 중 상위 ' + rows.length + '개' : '');
+        range.appendChild(s2);
+
+        if (isHot) {
           setCardLevel('hotCard', 'fast');
           setText('hotBadge', '평소보다 급증');
-          h.items.forEach((it) => {
-            const li = document.createElement('li');
-            const name = document.createElement('div');
-            name.className = 'hot-name';
-            name.setAttribute('translate', 'no');
-            name.textContent = it.model;
-            const meta = document.createElement('div');
-            meta.className = 'hot-meta';
-            const strong = document.createElement('b');
-            strong.textContent = '최근 ' + h.window_min + '분 ' + it.count + '건';
-            meta.appendChild(strong);
-            meta.appendChild(document.createTextNode(' · 평소 시간당 ' + it.expected + '건 (약 ' + Math.round(it.ratio) + '배)'));
-            li.appendChild(name);
-            li.appendChild(meta);
-            list.appendChild(li);
-          });
-          if (h.more > 0) sub = '그 밖에 ' + h.more + '개 기종도 평소보다 늘었어요.';
-          hint = '재고가 충분한지 확인해 보세요.';
+        } else if (held) {
+          setCardLevel('hotCard', 'unknown');
+          setText('hotBadge', '순위 보류');
+        } else if (h.state === 'unknown') {
+          setCardLevel('hotCard', 'unknown');
+          setText('hotBadge', '비교 자료 부족');
+        } else {
+          setCardLevel('hotCard', 'quiet');
+          setText('hotBadge', '평소 수준');
+        }
+
+        const shown = rows.concat(extra);
+        const maxCount = shown.reduce((m, r) => Math.max(m, r.count), 0);
+        shown.forEach((r, idx) => {
+          const li = hotRow(r, maxCount, h.window_min);
+          if (rows.length && idx === rows.length) li.classList.add('is-extra-start');   // 순위표 밖에서 따로 붙인 급증 기종의 시작 줄
+          list.appendChild(li);
+        });
+
+        const notes = [];
+        if (rk.state === 'few') {
+          if (!shown.length) setText('hotEmpty', '최근 3시간 기종 주문이 ' + rk.total + '건뿐이라 순위를 매기기엔 적어요.');
+          notes.push('기종 주문이 ' + rk.min_orders + '건 이상 쌓이면 순위가 표시돼요.' + (shown.length ? ' 그동안은 급증한 기종만 보여드려요.' : ''));
+          if (!shown.length) notes.push('오늘 누적 기종별 판매는 판매량 통계 페이지에서 볼 수 있어요.');
+        } else if (rk.state === 'flat') {
+          setText('hotEmpty', '같은 기종이 2건 이상 팔린 경우가 없어서 순위를 매기기 어려워요.');
+        }
+        if (isHot) notes.push('재고가 충분한지 확인해 보세요.');
+        if (h.more > 0) notes.push('그 밖에 ' + h.more + '개 기종도 평소보다 늘었어요.');
+        if (!held) {
+          if (h.state === 'unknown') notes.push('기록이 일주일 이상 쌓이면 평소 대비와 급증 표시가 나와요.');
+          else notes.push('평소는 지난 28일 같은 시각대 기준이에요(최근 7일이 더 높으면 그쪽).');
+          if (rows.some(r => r.change)) notes.push('순위 변화는 직전 3시간(' + rk.prev_start + ' ~ ' + rk.prev_end + ')과 비교했어요.');
+          notes.push('같은 주문번호는 1건으로 셉니다.');
+        }
+        setText('hotNote', notes.join(' '));
+
+        if (isHot) {
           const names = h.items.map(it => it.model);
           if (lastHotNames !== null) {
             const fresh = names.filter(n => lastHotNames.indexOf(n) < 0);
@@ -2856,28 +2980,9 @@ TEMPLATE = """
             if (fresh.length && live) live.textContent = '지금 뜨는 기종: ' + fresh.join(', ');
           }
           lastHotNames = names;
-        } else if (h.state === 'calm') {
-          setCardLevel('hotCard', 'quiet');
-          setText('hotBadge', '평소 수준');
-          const calm = document.createElement('li');
-          calm.className = 'hot-name';
-          calm.textContent = '지금은 평소보다 눈에 띄게 늘어난 기종이 없어요.';
-          list.appendChild(calm);
-          if (h.top && h.top.length) {
-            sub = '최근 ' + h.window_min + '분 많이 팔린 기종: ' + h.top.map(t => t.model + ' ' + t.count + '건').join(' · ');
-          }
-          lastHotNames = [];
-        } else if (h.state === 'stale') {
-          setCardLevel('hotCard', 'stale');
-          setText('hotBadge', '동기화 지연');
-          hint = '마지막 동기화가 늦어져서 판단을 보류했어요.';
         } else {
-          setCardLevel('hotCard', 'unknown');
-          setText('hotBadge', '비교 자료 부족');
-          hint = '기록이 일주일 이상 쌓이면 표시돼요.';
+          lastHotNames = [];
         }
-        setText('hotSub', sub);
-        setText('hotHint', hint);
       }
 
       function updateMinuteChart(chart, minuteData) {
@@ -3267,7 +3372,7 @@ TEMPLATE = """
           sub = '평소 약 ' + p.base_count + '건 · ' + p.base_amount.toLocaleString() + '원';
         }
         setText('paceSub', sub);
-        if (p.weeks) setText('paceFoot', '평소 = 지난 ' + p.weeks + '주 같은 요일·같은 시각의 30분 중간값. 뜨는 기종은 지난 28일 같은 시각대와 비교해요.');
+        if (p.weeks) setText('paceFoot', '평소 = 지난 ' + p.weeks + '주 같은 요일·같은 시각의 30분 중간값이에요.');
         setText('paceHint', p.hint || '');
         announceLevel('pace', '판매 속도 ' + p.label, p.level);
       }
@@ -7098,6 +7203,12 @@ HOT_MAX_P = 0.001            # 평소대로라면 이만큼 몰릴 확률이 0.1
 HOT_RATE_FLOOR = 0.2         # 평소 시간당 건수가 이보다 작은 기종은 0.2건으로 계산 (거의 안 팔리던 기종의 우연한 몰림 방지)
 HOT_MIN_BASE_DAYS = 7        # 평소 기준으로 쓸 날이 이 일수보다 적으면 판단 안 함
 HOT_MAX_SHOW = 3
+RANK_WINDOW_MIN = 180        # 인기 기종 순위: 최근 이 시간(분)의 기종별 주문 건수 (직전 같은 길이 구간과 비교해 순위 변화를 계산)
+RANK_TOP = 5                 # 순위표에 보여주는 기종 수
+RANK_MIN_COUNT = 2           # 이 건수 이상인 기종만 순위에 올림 (1건짜리는 순위라기보다 우연)
+RANK_MIN_ORDERS = 30         # 구간 전체 기종 주문이 이보다 적으면 순위를 보류 (새벽 3시간 주문이 15~30건 수준이라 새벽엔 대개 보류)
+RANK_VS_HIGH = 1.25          # 평소 대비 이 배수 이상이면 '평소보다 많음'
+RANK_VS_LOW = 0.8            # 평소 대비 이 배수 이하이면 '평소보다 적음' (그 사이는 '평소 수준')
 
 
 def get_usual_range(now, sync_age_min):
@@ -7193,13 +7304,45 @@ def _poisson_tail(k, lam):
     return max(0.0, 1.0 - below)
 
 
+def _rank_competition(counts):
+    """{기종: 건수} -> [(순위, 기종, 건수)]. 건수 많은 순이고, 같은 건수는 같은 순위(1, 2, 2, 4).
+    건수가 RANK_MIN_COUNT 미만인 기종은 순위에 올리지 않습니다. 건수가 같으면 이름순으로 고정해서 화면이 흔들리지 않게 합니다."""
+    items = sorted(((m, c) for m, c in counts.items() if c >= RANK_MIN_COUNT), key=lambda x: (-x[1], x[0]))
+    out = []
+    last_count, rank = None, 0
+    for i, (m, c) in enumerate(items, start=1):
+        if c != last_count:
+            rank, last_count = i, c
+        out.append((rank, m, c))
+    return out
+
+
 def get_hot_models(now, sync_age_min):
-    """[최근 30분 화면] 지금 뜨는 기종.
-    최근 60분 기종별 주문 건수(같은 주문번호는 1건)를, 지난 28일 같은 시각대의 시간당 평균과 비교해서
-    '평소엔 거의 없는 몰림'만 골라냅니다. 건수·배수·우연일 확률 세 조건을 모두 넘어야 표시합니다."""
+    """[최근 30분 화면] 인기 기종 TOP5 + 지금 뜨는 기종.
+    - 순위: 최근 3시간 기종별 주문 건수(같은 주문번호는 1건). 구간 전체 기종 주문이 RANK_MIN_ORDERS건 미만이면 순위를 보류합니다.
+      각 줄에는 '평소 대비'(지난 28일 같은 시각대, 최근 7일이 더 높으면 그쪽)와 직전 3시간 대비 순위 변화를 붙입니다.
+    - 급증: 최근 60분 건수를 같은 기준의 평소와 비교해서 '평소엔 거의 없는 몰림'만 골라냅니다.
+      건수·배수·우연일 확률 세 조건을 모두 넘어야 하며(예전과 같은 판정), 순위표의 해당 줄에 표시를 붙입니다.
+      급증한 기종이 순위 밖이면 순위표 아래에 따로 붙입니다(순위가 보류된 때도 급증은 보여줍니다)."""
     window = HOT_WINDOW_MIN
+    rwin = RANK_WINDOW_MIN
     smooth = HOT_SMOOTH_MIN
-    span_start = now - timedelta(days=HOT_BASE_DAYS) - timedelta(minutes=window + smooth)
+    rank_info = {
+        "state": "unknown", "window_min": rwin, "start": (now - timedelta(minutes=rwin)).strftime("%H:%M"),
+        "end": now.strftime("%H:%M"), "prev_start": (now - timedelta(minutes=2 * rwin)).strftime("%H:%M"),
+        "prev_end": (now - timedelta(minutes=rwin)).strftime("%H:%M"),
+        "total": 0, "min_orders": RANK_MIN_ORDERS, "rows": [], "extra": [],
+    }
+    result = {
+        "state": "unknown", "items": [], "more": 0, "window_min": window, "base_days": 0,
+        "as_of": now.strftime("%H:%M"), "rank": rank_info,
+    }
+    if sync_age_min is not None and sync_age_min > SYNC_STALE_MINUTES:
+        result["state"] = "stale"
+        rank_info["state"] = "stale"
+        return result
+
+    span_start = now - timedelta(days=HOT_BASE_DAYS) - timedelta(minutes=max(window, rwin) + smooth)
     conn = get_connection()
     try:
         cur = conn.cursor()
@@ -7216,26 +7359,25 @@ def get_hot_models(now, sync_age_min):
     finally:
         conn.close()
 
-    valid_days = [b for b in range(1, HOT_BASE_DAYS + 1)
-                  if first_full is not None and now - timedelta(days=b) - timedelta(minutes=window + smooth) >= first_full]
-    valid_set = set(valid_days)
-    n_days = len(valid_days)
-    result = {
-        "state": "unknown", "items": [], "top": [], "more": 0, "window_min": window, "base_days": n_days,
-        "as_of": now.strftime("%H:%M"),
-    }
-    if n_days < HOT_MIN_BASE_DAYS:
-        return result
-    if sync_age_min is not None and sync_age_min > SYNC_STALE_MINUTES:
-        result["state"] = "stale"
-        return result
+    def _days_with_data(win):
+        return [b for b in range(1, HOT_BASE_DAYS + 1)
+                if first_full is not None and now - timedelta(days=b) - timedelta(minutes=win + smooth) >= first_full]
+
+    valid_days = _days_with_data(window)           # 급증 판정용 평소 기준 날짜
+    valid_days_r = _days_with_data(rwin)           # 순위의 '평소 대비'용 평소 기준 날짜
+    valid_set, valid_set_r = set(valid_days), set(valid_days_r)
+    n_days, n_days_r = len(valid_days), len(valid_days_r)
+    have_base = n_days >= HOT_MIN_BASE_DAYS
+    have_base_r = n_days_r >= HOT_MIN_BASE_DAYS
+    result["base_days"] = n_days
 
     now_abs = now.toordinal() * 1440 + now.hour * 60 + now.minute + now.second / 60.0
     day_cache = {}
-    cur_orders = {}      # 모델 -> 최근 60분 주문번호 집합
-    base28 = {}          # 모델 -> 지난 28일 같은 시각대 주문 건수
-    base7 = {}
-    seen_base = set()
+    cur_orders = {}      # 기종 -> 최근 60분 주문번호 집합 (급증 판정)
+    rank_orders = {}     # 기종 -> 최근 3시간 주문번호 집합 (순위)
+    prev_orders = {}     # 기종 -> 그 직전 3시간 주문번호 집합 (순위 변화)
+    base28, base7, seen_base = {}, {}, set()      # 급증 판정의 평소 (60분 구간)
+    rbase28, rbase7, seen_rbase = {}, {}, set()   # 순위 '평소 대비'의 평소 (3시간 구간)
     for payment_date, model, order_id in rows:
         text = str(payment_date)
         ordinal = day_cache.get(text[:10])
@@ -7250,44 +7392,111 @@ def get_hot_models(now, sync_age_min):
         except ValueError:
             continue
         delta = now_abs - minute_abs            # 지금으로부터 몇 분 전인지
-        if 0 <= delta <= window:
-            cur_orders.setdefault(model, set()).add(order_id)
+        if 0 <= delta <= rwin:
+            rank_orders.setdefault(model, set()).add(order_id)
+            if delta <= window:
+                cur_orders.setdefault(model, set()).add(order_id)
             continue
-        b = int((delta + smooth) // 1440)       # 며칠 전 같은 시각대인지 (기준 구간 = 같은 시각 60분 + 앞뒤 smooth분)
-        if b < 1 or b > HOT_BASE_DAYS or b not in valid_set:
+        if rwin < delta <= 2 * rwin:
+            prev_orders.setdefault(model, set()).add(order_id)
             continue
-        if not (b * 1440 - smooth <= delta <= b * 1440 + window + smooth):
+        b = int((delta + smooth) // 1440)       # 며칠 전 같은 시각대인지 (기준 구간 = 같은 시각 N분 + 앞뒤 smooth분)
+        if b < 1 or b > HOT_BASE_DAYS:
             continue
-        key = (model, order_id, b)
-        if key in seen_base:
-            continue
-        seen_base.add(key)
-        base28[model] = base28.get(model, 0) + 1
-        if b <= HOT_RECENT_DAYS:
-            base7[model] = base7.get(model, 0) + 1
+        if b in valid_set and delta <= b * 1440 + window + smooth:
+            key = (model, order_id, b)
+            if key not in seen_base:
+                seen_base.add(key)
+                base28[model] = base28.get(model, 0) + 1
+                if b <= HOT_RECENT_DAYS:
+                    base7[model] = base7.get(model, 0) + 1
+        if b in valid_set_r and delta <= b * 1440 + rwin + smooth:
+            key = (model, order_id, b)
+            if key not in seen_rbase:
+                seen_rbase.add(key)
+                rbase28[model] = rbase28.get(model, 0) + 1
+                if b <= HOT_RECENT_DAYS:
+                    rbase7[model] = rbase7.get(model, 0) + 1
 
+    # ---- 급증 판정 (예전과 같은 기준) ----
     hours_per_day = (window + 2 * smooth) / 60.0
     recent_days = min(HOT_RECENT_DAYS, max(1, sum(1 for b in valid_days if b <= HOT_RECENT_DAYS)))
     flagged = []
-    for model, orders in cur_orders.items():
-        k = len(orders)
-        if k < HOT_MIN_COUNT:
-            continue
-        rate28 = base28.get(model, 0) / n_days / hours_per_day
-        rate7 = base7.get(model, 0) / recent_days / hours_per_day
-        lam = max(rate28, rate7, HOT_RATE_FLOOR)
-        if k < HOT_MIN_RATIO * lam:
-            continue
-        p = _poisson_tail(k, lam)
-        if p >= HOT_MAX_P:
-            continue
-        flagged.append({"model": model, "count": k, "expected": round(lam, 1), "ratio": round(k / lam, 1), "p": p})
+    if have_base:
+        for model, orders in cur_orders.items():
+            k = len(orders)
+            if k < HOT_MIN_COUNT:
+                continue
+            rate28 = base28.get(model, 0) / n_days / hours_per_day
+            rate7 = base7.get(model, 0) / recent_days / hours_per_day
+            lam = max(rate28, rate7, HOT_RATE_FLOOR)
+            if k < HOT_MIN_RATIO * lam:
+                continue
+            p = _poisson_tail(k, lam)
+            if p >= HOT_MAX_P:
+                continue
+            flagged.append({"model": model, "count": k, "expected": round(lam, 1), "ratio": round(k / lam, 1), "p": p})
     flagged.sort(key=lambda x: (x["p"], -x["count"]))
-    result["more"] = max(0, len(flagged) - HOT_MAX_SHOW)
+    flag_by_model = {f["model"]: {k: v for k, v in f.items() if k not in ("model", "p")} for f in flagged}
+
+    # ---- 인기 기종 순위 ----
+    total = len(set().union(*rank_orders.values())) if rank_orders else 0
+    rank_info["total"] = total
+    counts_now = {m: len(o) for m, o in rank_orders.items()}
+    if total < RANK_MIN_ORDERS:
+        rank_info["state"] = "few"
+        ranked = []
+    else:
+        ranked = _rank_competition(counts_now)
+        rank_info["state"] = "ok" if ranked else "flat"
+
+    prev_total = len(set().union(*prev_orders.values())) if prev_orders else 0
+    prev_rank = None                                # 직전 3시간도 순위를 매길 만큼 주문이 있었을 때만 순위 변화를 계산
+    if prev_total >= RANK_MIN_ORDERS:
+        prev_rank = {m: rk for rk, m, _ in _rank_competition({m: len(o) for m, o in prev_orders.items()})}
+
+    rhours_per_day = (rwin + 2 * smooth) / 60.0
+    recent_days_r = min(HOT_RECENT_DAYS, max(1, sum(1 for b in valid_days_r if b <= HOT_RECENT_DAYS)))
+
+    def _vs(model, k):
+        """평소 대비 배수와 구분(more/same/less). 평소 자료가 부족하면 (None, None)."""
+        if not have_base_r:
+            return None, None
+        r28 = rbase28.get(model, 0) / n_days_r / rhours_per_day
+        r7 = rbase7.get(model, 0) / recent_days_r / rhours_per_day
+        lam = max(r28, r7, HOT_RATE_FLOOR)
+        ratio = k / (lam * rwin / 60.0)
+        kind = "more" if ratio >= RANK_VS_HIGH else ("less" if ratio <= RANK_VS_LOW else "same")
+        return round(ratio, 1), kind
+
+    def _change(model, rk):
+        if prev_rank is None or rk is None:
+            return None
+        if model not in prev_rank:
+            return {"dir": "new", "n": 0}
+        diff = prev_rank[model] - rk
+        return {"dir": "up" if diff > 0 else ("down" if diff < 0 else "same"), "n": abs(diff)}
+
+    def _row(rk, model, k):
+        ratio, kind = _vs(model, k)
+        return {"rank": rk, "model": model, "count": k, "ratio": ratio, "vs": kind,
+                "change": _change(model, rk), "hot": flag_by_model.get(model)}
+
+    shown = [_row(rk, m, c) for rk, m, c in ranked[:RANK_TOP]]
+    shown_models = {r["model"] for r in shown}
+    rank_of = {m: rk for rk, m, _ in ranked}
+    extra = []
+    for f in flagged:                               # 급증했는데 순위표에 없는 기종은 아래에 따로 붙임
+        if f["model"] in shown_models or len(extra) >= HOT_MAX_SHOW:
+            continue
+        extra.append(_row(rank_of.get(f["model"]), f["model"], counts_now.get(f["model"], f["count"])))
+    rank_info["rows"] = shown
+    rank_info["extra"] = extra
+
+    hot_shown = sum(1 for r in shown if r["hot"]) + len(extra)
     result["items"] = [{k: v for k, v in f.items() if k != "p"} for f in flagged[:HOT_MAX_SHOW]]
-    result["state"] = "hot" if flagged else "calm"
-    top = sorted(((m, len(o)) for m, o in cur_orders.items()), key=lambda x: (-x[1], x[0]))[:HOT_MAX_SHOW]
-    result["top"] = [{"model": m, "count": c} for m, c in top if c >= 2]
+    result["more"] = max(0, len(flagged) - hot_shown)
+    result["state"] = "hot" if flagged else ("calm" if have_base else "unknown")
     return result
 
 
