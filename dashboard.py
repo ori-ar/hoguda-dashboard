@@ -1912,25 +1912,26 @@ TEMPLATE = """
       return numberStr + gap + unitStr;
     }
 
-    // 시간대별 그래프의 각 시간 근처에 '그 시간 동안의 매출'을 짧게(예: 4.9천, 5.2만) 표시하는 플러그인.
+    // 시간대별 그래프의 각 시간 근처에 '그 시간 동안의 매출'을 짧게(예: 5천, 5만) 표시하는 플러그인.
     // - 오늘: 파란 누적 매출 선의 점 근처에 파란 글씨. 값은 '시간당 매출' 데이터(datasets[2]).
     // - 비교일(어제/1주일 전): 회색 누적 매출 선(datasets[4])의 점 근처에 회색 글씨(조금 작게).
     //   값은 그 데이터셋의 hourlyValues(비교일의 시간당 매출).
     // - 그래프가 실시간 갱신되어도 그릴 때마다 현재 데이터를 읽으므로 자동 반영됨.
     // - 매출이 0인 시간은 표시하지 않음. 범례에서 해당 선을 끄면 그 라벨도 같이 사라짐.
-    // - 겹침 방지(레이아웃) - 읽기 편한 것이 우선이라 자리가 없으면 생략함:
-    //   1) 같은 시간에 두 선이 충분히 떨어져 있으면 각 라벨을 자기 점 위쪽에 둠.
-    //   2) 두 선이 가까우면 '위쪽 선의 점 위'와 '아래쪽 선의 점 아래'로 위아래에 나눠 둠.
-    //   3) 아래쪽에 자리가 없으면(그래프 바닥 근처) 위쪽 선의 점 위에 두 줄로 쌓음(색으로 구분).
-    //   4) 그래도 다른 시간의 라벨과 겹치면(좁은 화면) 오늘 > 비교일, 매출 큰 순으로 자리를 주고 나머지는 생략.
+    // - 자리 찾는 규칙(값이 큰 라벨을 우선하지 않고, 늘 같은 규칙으로 정해서 일관되게 나옴):
+    //   1) 오늘 라벨을 왼쪽 시간부터 차례로 놓고, 비교일 라벨은 그 다음에 남는 자리에 놓음.
+    //   2) 라벨은 자기 점의 위쪽(두 선 중 위쪽 선) 또는 아래쪽(아래쪽 선)에 놓고, 옆 시간 라벨과 겹치면
+    //      한 줄씩 바깥으로 올려서 놓음. 좁은 화면에서는 이웃 시간끼리 위아래로 번갈아 놓이게 됨.
+    //   3) 오늘 라벨은 언제나 모두 놓음(필요하면 최대 4줄까지 바깥으로). 비교일 라벨은 화면이 넓을 때(한 시간 칸 17px 이상)만 놓음.
+    //      좁은 화면에서 일부만 보이는 들쭉날쭉한 모양을 만들지 않으려고, 데이터와 상관없이 화면 폭으로만 정함.
+    // - 표기: 소수 없이 반올림(17.3만 -> 17만, 4.9천 -> 5천). 글자 폭이 줄어야 더 많은 라벨이 들어감. 정확한 값은 툴팁.
     function formatHourlyLabel(amount) {
       const n = Math.trunc(amount);
-      function fmt(val) { return (val % 1 === 0) ? val.toFixed(0) : val.toFixed(1); }
       if (n < 1000) return n.toLocaleString();
-      if (n < 10000) return fmt(Math.floor(n / 100) / 10) + '천';
-      if (n < 1000000) return fmt(Math.floor(n / 1000) / 10) + '만';
-      if (n < 100000000) return Math.floor(n / 10000).toLocaleString() + '만';
-      return fmt(Math.floor(n / 10000000) / 10) + '억';
+      if (n < 10000) { const c = Math.round(n / 1000); return c >= 10 ? '1만' : c + '천'; }
+      if (n < 100000000) return Math.round(n / 10000).toLocaleString() + '만';
+      const eok = Math.floor(n / 10000000) / 10;
+      return ((eok % 1 === 0) ? eok.toFixed(0) : eok.toFixed(1)) + '억';
     }
 
     const hourlyRevenueLabelPlugin = {
@@ -1956,6 +1957,8 @@ TEMPLATE = """
         const ctx = chart.ctx;
         const area = chart.chartArea;
         const GAP = 7;   // 점과 글자 사이 간격(px)
+        const COMPARE_LABEL_MIN_SLOT = 17;   // 비교일 라벨을 보이는 최소 '한 시간 칸' 너비(px). 0으로 하면 좁아도 항상 시도
+        const hourSlot = (area.right - area.left) / Math.max(1, chart.data.labels.length);
 
         function makeItem(kind, point, rawValue) {
           const value = Number(rawValue);
@@ -1978,61 +1981,63 @@ TEMPLATE = """
           return { left: item.lx - item.width / 2, right: item.lx + item.width / 2, top: baseline - item.size, bottom: baseline + 3 };
         }
         function fits(box) { return box.top >= area.top && box.bottom <= area.bottom + 1; }
-        function aboveBase(item) { return item.py - GAP; }
-        function belowBase(item) { return item.py + GAP + item.size; }
         function entry(item, baseline) { return { item: item, baseline: baseline, box: boxAt(item, baseline) }; }
 
         const entries = [];
-
-        // 라벨이 하나뿐인 시간: 점 위 -> 안 되면 점 아래 -> 그래도 안 되면 생략
-        function placeSingle(item) {
-          let e = entry(item, aboveBase(item));
-          if (!fits(e.box)) e = entry(item, belowBase(item));
-          if (fits(e.box)) entries.push(e);
-        }
-
-        // 두 라벨이 같은 시간에 있을 때: 앞에서부터 모두 들어가는 첫 배치를 고름
-        function placePair(t, c) {
-          const up = t.py <= c.py ? t : c;      // 화면에서 더 위에 있는 선의 점
-          const low = up === t ? c : t;
-          const gap = low.py - up.py;
-          const lineH = Math.max(t.size, c.size) + 4;
-
-          if (gap >= lineH + 12) {                 // 1) 충분히 떨어져 있음 - 각자 자기 점 위
-            placeSingle(up); placeSingle(low);
-            return;
-          }
-          const layouts = [
-            // 2) 위쪽 선은 점 위, 아래쪽 선은 점 아래 (위아래로 나눔)
-            function () { return [entry(up, aboveBase(up)), entry(low, belowBase(low))]; },
-            // 3) 위쪽 선의 점 위에 두 줄로 쌓음 (선에 가까운 줄이 오늘, 바깥 줄이 비교일 - 비교일이 빠져도 오늘 라벨은 선 가까이 남도록)
-            function () { const a = entry(t, up.py - GAP); return [a, entry(c, a.box.top - 4)]; },
-            // 4) 그래프 맨 위라 위쪽이 모자랄 때: 아래쪽 선의 점 아래에 두 줄로 쌓음 (같은 순서)
-            function () { const a = entry(t, low.py + GAP + t.size); return [a, entry(c, a.box.bottom + c.size + 2)]; }
-          ];
-          for (let k = 0; k < layouts.length; k++) {
-            const pair = layouts[k]();
-            if (pair.every(p => fits(p.box))) { pair.forEach(p => entries.push(p)); return; }
-          }
-          placeSingle(t);   // 둘 다 넣을 자리가 없으면 오늘 것만
-        }
-
-        const hourCount = Math.max(todayPts.length, comparePts.length);
-        for (let i = 0; i < hourCount; i++) {
-          const t = showToday ? makeItem('today', todayPts[i], todayVals[i]) : null;
-          const c = showCompare ? makeItem('compare', comparePts[i], compareVals[i]) : null;
-          if (t && c) placePair(t, c);
-          else if (t || c) placeSingle(t || c);
-        }
-
-        // 다른 시간대 라벨과 겹치는 것 정리: 오늘 우선, 같은 종류끼리는 매출 큰 순서
-        entries.sort((a, b) => {
-          if (a.item.kind !== b.item.kind) return a.item.kind === 'today' ? -1 : 1;
-          return b.item.value - a.item.value;
-        });
-        const placed = [];
+        const taken = [];      // 이미 자리를 잡은 라벨 상자 (자리를 찾을 때 겹침 확인용)
+        const placed = [];     // 그릴 때 한 번 더 확인하는 용도 (정상이면 걸러지는 것 없음)
         function overlaps(a, b) {
           return a.left < b.right + 2 && a.right > b.left - 2 && a.top < b.bottom + 1 && a.bottom > b.top - 1;
+        }
+
+        // 라벨 하나가 놓일 수 있는 자리(글자 기준선)를 점에 가까운 순서로 나열:
+        // 바깥쪽(위쪽 선은 위, 아래쪽 선은 아래)으로 outer줄, 그래도 없으면 반대쪽으로 inner줄.
+        function candidates(item, preferAbove, outer, inner) {
+          const step = item.size + 4;      // 줄 간격 = 글자 높이 + 여백
+          const above = (k) => item.py - GAP - k * step;
+          const below = (k) => item.py + GAP + item.size + k * step;
+          const list = [];
+          for (let k = 0; k < outer; k++) list.push(preferAbove ? above(k) : below(k));
+          for (let k = 0; k < inner; k++) list.push(preferAbove ? below(k) : above(k));
+          return list;
+        }
+        function place(item, preferAbove, outer, inner) {
+          const list = candidates(item, preferAbove, outer, inner);
+          for (let k = 0; k < list.length; k++) {
+            const e = entry(item, list[k]);
+            if (!fits(e.box)) continue;
+            if (taken.some(p => overlaps(p, e.box))) continue;
+            taken.push(e.box);
+            entries.push(e);
+            return true;
+          }
+          return false;
+        }
+        function pointY(pts, i) { const p = pts[i]; return (p && isFinite(p.y)) ? p.y : null; }
+
+        const hourCount = Math.max(todayPts.length, comparePts.length);
+        const todayAt = [], compareAt = [];
+        for (let i = 0; i < hourCount; i++) {
+          todayAt.push(showToday ? makeItem('today', todayPts[i], todayVals[i]) : null);
+          compareAt.push(showCompare ? makeItem('compare', comparePts[i], compareVals[i]) : null);
+        }
+        // 오늘 라벨을 먼저(왼쪽 시간부터) 놓음. 자리가 모자라면 줄을 바깥으로 올려서라도 모두 놓음(최대 4줄).
+        for (let i = 0; i < hourCount; i++) {
+          if (!todayAt[i]) continue;
+          const cy = showCompare ? pointY(comparePts, i) : null;
+          place(todayAt[i], cy === null || todayAt[i].py <= cy, 4, 4);
+        }
+        // 비교일 라벨은 한 시간 칸이 넉넉할 때(태블릿·PC)만 놓음. 휴대폰처럼 좁으면 2줄이 겹겹이 쌓여
+        // 읽기 어렵고, 일부만 보이면 들쭉날쭉해지므로 아예 놓지 않음(값은 그래프를 눌렀을 때 나오는 툴팁에서 확인).
+        // 데이터가 아니라 화면 폭으로만 정하므로 시간대·날짜와 상관없이 늘 같은 모양으로 나옴.
+        // (글자가 넓어지는 값 - 시간당 100만 이상 - 이 있으면 더 넓은 칸이 필요함)
+        const compareMaxWidth = compareAt.reduce((m, it) => it ? Math.max(m, it.width) : m, 0);
+        if (hourSlot >= COMPARE_LABEL_MIN_SLOT && hourSlot >= compareMaxWidth - 1) {
+          for (let i = 0; i < hourCount; i++) {
+            if (!compareAt[i]) continue;
+            const ty = showToday ? pointY(todayPts, i) : null;
+            place(compareAt[i], ty === null || compareAt[i].py < ty, 4, 4);
+          }
         }
 
         ctx.save();
