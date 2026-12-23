@@ -2771,15 +2771,18 @@ TEMPLATE = """
           setText('usualBadge', '계산 불가');
           setText('usualText', '평소 범위를 계산하지 못했어요. 다른 화면은 정상이에요.');
           setText('usualNote', '');
-          if (chart) { chart.data.datasets[6].data = []; chart.data.datasets[7].data = []; chart.update('none'); }
+          if (chart) { chart.data.datasets[6].data = []; chart.data.datasets[7].data = []; chart.update(); }
           return;
         }
+        // 주의: 띠를 넣거나 빼면 y축 최대값이 바뀌므로 '애니메이션 없는 갱신'을 쓰면 안 됨.
+        //       페이지를 막 열었을 때 선·막대는 아직 움직이는 중이라, 그 움직임이 옛 축 기준 위치에서 끝나
+        //       눈금보다 높게 그려짐(다음 자동 갱신 때까지 최대 2분). 일반 갱신은 움직이는 중인 선도 새 축으로 다시 맞춤.
         if (chart) {
           const band = u.band || [];
           chart.data.datasets[6].data = band.map(b => b.high);
           chart.data.datasets[7].data = band.map(b => b.low);
           chart.data.datasets[6].label = '평소 범위 (같은 요일 최근 ' + (u.n_days || 4) + '번)';
-          chart.update('none');
+          chart.update();
         }
         setCardLevel('usualLine', u.level);
         setText('usualBadge', u.label);
