@@ -1541,7 +1541,7 @@ TEMPLATE = """
   {% if page == 'recent' %}<div class="recent-top">{% endif %}
   <div class="cards{% if page == 'recent' %} cards-recent{% endif %}">
     <div class="card total"{% if page == 'recent' %} style="order: 1;"{% endif %}>
-      <div class="label">{{ period_label }} 총매출{% if page == 'recent' %} <span class="live-badge small"><span class="live-dot"></span>LIVE</span>{% endif %}</div>
+      <div class="label"><span class="js-period">{{ period_label }}</span> 총매출{% if page == 'recent' %} <span class="live-badge small"><span class="live-dot"></span>LIVE</span>{% endif %}</div>
       <div class="value" id="totalValue" data-value="{{ summary.total_gross }}">{{ fmt_won(summary.total_gross) }}</div>
       <div class="count" id="totalCount" data-value="{{ summary.total_count }}">{{ summary.total_count }}건</div>
       {% if page == 'today' %}
@@ -1563,7 +1563,7 @@ TEMPLATE = """
       </div>
       {% endif %}
       {% if page == 'today' and comparison_total_custom %}
-      <div class="compare-badge custom {{ 'up' if comparison_total_custom.diff >= 0 else 'down' }}">
+      <div id="badge-total-custom" class="compare-badge custom {{ 'up' if comparison_total_custom.diff >= 0 else 'down' }}">
         {{ comparison_total_custom.label }} {{ comparison_total_custom.cutoff_label }}까지 대비 {{ comparison_total_custom.pct_str }} ({{ comparison_total_custom.diff_str }}원)
       </div>
       {% endif %}
@@ -1588,7 +1588,7 @@ TEMPLATE = """
     {% endif %}
     {% if page == 'today' %}
     <div class="card cancel-return">
-      <div class="label">{{ period_label }} 환불 금액</div>
+      <div class="label"><span class="js-period">{{ period_label }}</span> 환불 금액</div>
       <div class="value" id="cancelReturnValue">{{ fmt_won(summary.cancel_amount + summary.return_amount) }}</div>
       <div class="count" id="cancelReturnCount">{{ summary.cancel_count + summary.return_count }}건</div>
       <div class="cancel-return-line cancel-line">
@@ -1714,7 +1714,7 @@ TEMPLATE = """
 
   {% if page == 'today' %}
   <section>
-    <h2>{{ period_label }} 시간대별 매출/환불</h2>
+    <h2><span class="js-period">{{ period_label }}</span> 시간대별 매출/환불</h2>
     <div class="usual-line" id="usualLine" data-level="loading">
       <span class="pace-badge"><span class="pace-dot" aria-hidden="true"></span><span id="usualBadge">불러오는 중…</span></span>
       <span class="usual-text" id="usualText"></span>
@@ -1727,7 +1727,7 @@ TEMPLATE = """
 
   <div class="chart-row">
     <section>
-      <h2>{{ period_label }} 판매 상품 TOP 10 (매출 기준)</h2>
+      <h2><span class="js-period">{{ period_label }}</span> 판매 상품 TOP 10 (매출 기준)</h2>
       <div class="chart-box">
         <canvas id="topProductsChart"></canvas>
       </div>
@@ -1742,14 +1742,14 @@ TEMPLATE = """
 
   <div class="chart-row chart-row-flow">
     <section>
-      <h2>{{ period_label }} 카테고리별 매출 (상품명 키워드 추정)</h2>
+      <h2><span class="js-period">{{ period_label }}</span> 카테고리별 매출 (상품명 키워드 추정)</h2>
       <div class="chart-box">
         <canvas id="categoryChart"></canvas>
       </div>
     </section>
 
     <section aria-labelledby="inflowStatsTitle">
-      <h2 id="inflowStatsTitle">{{ period_label }} 유입경로별 주문 흐름</h2>
+      <h2 id="inflowStatsTitle"><span class="js-period">{{ period_label }}</span> 유입경로별 주문 흐름</h2>
       <div class="chart-box inflow-flow" id="inflowFlow" data-state="loading">
         <p class="if-summary" id="ifSummary">불러오는 중…</p>
         <div class="if-total" id="ifTotal"></div>
@@ -1778,7 +1778,7 @@ TEMPLATE = """
     </section>
   </div>
   <section>
-    <h2>{{ period_label }} 신규/재구매 고객비율</h2>
+    <h2><span class="js-period">{{ period_label }}</span> 신규/재구매 고객비율</h2>
     <div class="chart-box">
       <div class="nr-bar" id="nrBar">
         <div class="nr-bar-segment nr-new" id="nrBarNew" style="width: {{ new_returning.new_count_pct }}%;">{% if new_returning.new_count_pct >= 12 %}신규 {{ new_returning.new_count_pct }}%{% endif %}</div>
@@ -1963,7 +1963,7 @@ TEMPLATE = """
   {% endif %}
 
   <section>
-    <h2>{{ period_label }} 결제 건 - 최근 변경분 20건</h2>
+    <h2><span class="js-period">{{ period_label }}</span> 결제 건 - 최근 변경분 20건</h2>
     <div class="table-scroll">
     <table>
       <tr><th>상품명</th><th>수량</th><th>결제금액</th><th>상태</th><th>결제일시</th></tr>
@@ -2707,6 +2707,7 @@ TEMPLATE = """
       const PAGE = {{ page | tojson }};
       const REFRESH_MS = {{ refresh_seconds }} * 1000;
       {% if page == 'today' %}
+      const PAGE_DATE = {{ today_str | tojson }};   // 이 화면을 연 날짜
       const COMPARE_SHORT_LABEL = {{ compare_label | tojson }};
       const COMPARE_PHRASE = {{ ('1주일 전' if compare_mode == 'week' else ('어제' if compare_mode == 'yesterday' else compare_label)) | tojson }};
       const API_URL = '/api/today?compare=' + encodeURIComponent({{ compare_mode | tojson }}) + '&date=' + encodeURIComponent({{ compare_date_value | tojson }}) + '&settle_date=' + encodeURIComponent({{ settle_date_value | tojson }});
@@ -3986,6 +3987,36 @@ TEMPLATE = """
       safeUpdate(rkRenderPins);   // 처음 화면: 서버가 실어 보낸 정보로 한 번 그림
       safeUpdate(rkRenderHint);
 
+      {% if page == 'today' %}
+      // "오늘 (16:00 기준)" 표기: 금액과 같은 응답에 실려 온 글자를 제목들과 창 제목에 함께 반영
+      function updatePeriodLabel(label) {
+        if (!label) return;
+        document.querySelectorAll('.js-period').forEach(el => {
+          if (el.textContent !== label) el.textContent = label;
+        });
+        const title = '호구다 매출 현황 - ' + label;
+        if (document.title !== title) document.title = title;
+      }
+
+      // 정각이 되면 2분 주기를 기다리지 않고 바로 새로 받음. 남은 시간은 서버가 알려줘서 보는 기기의 시계가 틀려도 맞음.
+      // 여러 기기가 같은 순간에 몰리지 않게 0~2초를 더함.
+      let hourTimer = null;
+      function scheduleHourRefresh(sec) {
+        if (typeof sec !== 'number' || !(sec > 0)) return;
+        clearTimeout(hourTimer);
+        hourTimer = setTimeout(() => refreshWithRetry(), (sec + Math.random() * 2) * 1000);
+      }
+
+      // 자정이 지나면 '어제 (12/23)', '오늘 vs 12/23' 같은 날짜 표기가 모두 달라지므로 이때만 화면을 한 번 새로 엶
+      let dayReloading = false;
+      function reloadIfDayChanged(date) {
+        if (!date || date === PAGE_DATE || dayReloading) return;
+        dayReloading = true;
+        setTimeout(() => { dayReloading = false; }, 60000);
+        tryFullReload();
+      }
+      {% endif %}
+
       async function refresh() {
         // 서버가 느려졌을 때 응답 없는 요청이 쌓이지 않도록 20초가 넘으면 포기하고 재시도 흐름으로 넘김
         const ctrl = new AbortController();
@@ -4013,12 +4044,14 @@ TEMPLATE = """
 
           if (PAGE === 'today') {
             setText('nextUpdateText', data.next_update);
+            updatePeriodLabel(data.period_label);
             animateValueTo('cancelReturnValue', data.cancel_amount + data.return_amount, formatCompactWonHTML);
             setText('cancelReturnCount', (data.cancel_count + data.return_count).toLocaleString() + '건');
             setText('cancelLine', '취소 · ' + data.cancel_amount.toLocaleString() + '원 (' + data.cancel_count + '건)');
             setText('returnLine', '반품완료 · ' + data.return_amount.toLocaleString() + '원 (' + data.return_count + '건)');
             updateBadge('badge-total-yesterday', data.comparison_total_yesterday, true);
             updateBadge('badge-total-week', data.comparison_total_week, true);
+            updateBadge('badge-total-custom', data.comparison_total_custom, true);
             updateHourlyChart(
               window.hourlyChartInstance, data.hourly, data.compare_hourly, data.cancel_hourly, data.compare_cancel_hourly
             );
@@ -4035,6 +4068,8 @@ TEMPLATE = """
             safeUpdate(() => updateUsualRange(data.usual_range));
             safeUpdate(() => updateInflowStats(data.inflow_stats, COMPARE_SHORT_LABEL));
             syncVisitorChartHeight();
+            scheduleHourRefresh(data.next_refresh_in);
+            reloadIfDayChanged(data.page_date);
           } else if (PAGE === 'recent') {
             animateValueTo('cancelValue', data.cancel_amount, formatCompactWonHTML);
             setText('cancelCount', data.cancel_count.toLocaleString() + '건');
@@ -5198,8 +5233,11 @@ SUMMARY_TEMPLATE = """{% macro cmp_badges(c) %}<div class="compare-group">
 """
 
 
-def get_period_range(period: str):
-    now = datetime.now(KST)
+def get_period_range(period: str, now: datetime = None):
+    """집계 구간과 화면 표기. 호출한 쪽이 now를 넘기면 그 시각을 그대로 써서, 정각을 걸치는 순간에도
+    금액·시간 표기·비교 배지가 서로 다른 시각을 기준으로 잡히지 않게 합니다."""
+    if now is None:
+        now = datetime.now(KST)
     if period == "recent":
         start = now - timedelta(minutes=RECENT_MINUTES)
         end = now
@@ -7013,6 +7051,14 @@ def get_day_comparison(
     }
 
 
+def get_custom_day_comparison(now: datetime, today_total: int, compare_mode: str, target_date: date):
+    """직접 고른 날짜와의 비교 배지. 직접 선택이 아니거나, 이미 있는 어제/1주일 전 배지와 같은 날이면 None."""
+    days_ago = (now.date() - target_date).days
+    if compare_mode != "custom" or days_ago in (1, 7):
+        return None
+    return get_day_comparison(now, today_total, days_ago, f"{target_date.month}/{target_date.day}")
+
+
 # ===================== 판매 속도 점검 / 마감 예상 / 유입경로 건수 (오늘·최근30분 화면 추가 카드) =====================
 # 이 블록의 함수들은 읽기 전용이고, 계산 중 문제가 생겨도 _safe_insight()가 그 카드만 건너뛰게 해서
 # 기존 화면(매출·차트 등)에는 영향이 없도록 되어 있습니다.
@@ -7870,11 +7916,13 @@ def get_live_snapshot(
 ) -> dict:
     """자동 새로고침용 JSON 스냅샷. render_period_page와 별개의 가벼운 함수로,
     페이지 전체를 다시 그리지 않고 화면 요소들을 JS로 갱신할 때 씁니다."""
-    start_iso, end_iso, _ = get_period_range(period)
-    data = get_period_summary(start_iso, end_iso)
     now = datetime.now(KST)
+    start_iso, end_iso, period_label = get_period_range(period, now)
+    data = get_period_summary(start_iso, end_iso)
 
     result = {
+        "period_label": period_label,               # 화면의 "오늘 (16:00 기준)" - 금액과 같은 응답에 실어 항상 함께 바뀌게 함
+        "page_date": now.strftime("%Y-%m-%d"),      # 화면을 연 날과 달라지면(자정) 날짜 표기까지 새로 그리기 위함
         "last_sync": data["last_sync"],
         "total_gross": data["total_gross"],
         "total_count": data["total_count"],
@@ -7917,6 +7965,9 @@ def get_live_snapshot(
 
         result["comparison_total_yesterday"] = get_day_comparison(now, data["total_gross"], 1, "어제")
         result["comparison_total_week"] = get_day_comparison(now, data["total_gross"], 7, "1주일 전")
+        result["comparison_total_custom"] = get_custom_day_comparison(
+            now, data["total_gross"], compare_mode, compare_target_date
+        )
         # 취소/반품 비교 배지는 화면에서 뺐으니 여기서도 계산 생략
 
         # 평균 객단가
@@ -8180,6 +8231,20 @@ def ping():
     return "ok", 200, {"Cache-Control": "no-store"}
 
 
+# 오늘 화면은 정시마다 집계가 넘어감. 정각 직전에 결제된 주문은 1분 주기 동기화를 거쳐 조금 늦게 들어오므로,
+# 정각 직후에 한 번(시간 표기·금액 전환), 이 시간(초)이 지난 뒤 한 번 더(늦게 들어온 주문까지) 새로 계산합니다.
+HOUR_SETTLE_SECONDS = 75
+HOUR_REFRESH_MARGIN = 3   # 경계를 확실히 넘긴 뒤 요청하도록 두는 여유(초)
+
+
+def _today_hour_phase(now: datetime):
+    """(저장값 구분용 이름, 다음에 새로 요청할 때까지 남은 초). 이름이 바뀌면 이전 시간대의 저장값은 쓰이지 않음."""
+    passed = now.minute * 60 + now.second
+    if passed < HOUR_SETTLE_SECONDS:
+        return now.strftime("%Y%m%d%H") + "a", HOUR_SETTLE_SECONDS - passed + HOUR_REFRESH_MARGIN
+    return now.strftime("%Y%m%d%H") + "b", 3600 - passed + HOUR_REFRESH_MARGIN
+
+
 @app.route("/api/today")
 @login_required
 def api_today():
@@ -8188,8 +8253,9 @@ def api_today():
         compare_mode = "yesterday"
     compare_date_str = request.args.get("date")
     settle_date_str = request.args.get("settle_date")
+    hour_phase, next_refresh_in = _today_hour_phase(datetime.now(KST))
     snapshot = cached_api_result(
-        ("today", compare_mode, compare_date_str, settle_date_str),
+        ("today", hour_phase, compare_mode, compare_date_str, settle_date_str),
         lambda: get_live_snapshot(
             "today", compare_mode=compare_mode, compare_date_str=compare_date_str, settle_date_str=settle_date_str
         ),
@@ -8198,6 +8264,7 @@ def api_today():
     # 순위 화면에서 방금 지정·해제한 것이 오늘 화면을 열자마자 되돌아가 보이면 안 되므로
     out = dict(snapshot)
     out["rank_pins"] = get_rank_pins_panel()
+    out["next_refresh_in"] = next_refresh_in
     return jsonify(out)
 
 
@@ -8228,7 +8295,8 @@ def api_refund_details():
 def render_period_page(
     period: str, compare_mode: str = "yesterday", compare_date_str: str = None, settle_date_str: str = None
 ):
-    start_iso, end_iso, label = get_period_range(period)
+    now = datetime.now(KST)
+    start_iso, end_iso, label = get_period_range(period, now)
     data = get_period_summary(start_iso, end_iso)
 
     hourly_json = "[]"
@@ -8266,7 +8334,6 @@ def render_period_page(
     realtime_comparison_week = None
     current_hour_comparison_yesterday = None
     current_hour_comparison_week = None
-    now = datetime.now(KST)
 
     # 어제/1주일 전 날짜 라벨 (빠른 버튼 표시용, 항상 계산)
     yesterday_dt = now - timedelta(days=1)
@@ -8319,13 +8386,10 @@ def render_period_page(
 
         # 직접 선택한 날짜가 있으면(custom 모드), 어제/1주일전 고정 배지에 더해
         # 그 날짜 비교 배지도 추가로 계산 (어제/1주일전과 겹치는 날짜면 굳이 중복 표기 안 함)
-        if compare_mode == "custom" and compare_target_date not in (yesterday_dt.date(), week_ago_dt.date()):
-            custom_days_ago = (now.date() - compare_target_date).days
-            comparison_total_custom = get_day_comparison(now, data["total_gross"], custom_days_ago, compare_label)
-            # comparison_cancel_custom도 화면에서 안 쓰니 생략
-            # comparison_cancel_custom = get_day_comparison(
-            #     now, data["cancel_amount"], custom_days_ago, compare_label, status_filter="CANCELED"
-            # )
+        comparison_total_custom = get_custom_day_comparison(
+            now, data["total_gross"], compare_mode, compare_target_date
+        )
+        # comparison_cancel_custom도 화면에서 안 쓰니 계산 생략
 
         aov = get_average_order_value(start_iso, end_iso, data["total_gross"])
         settlement_info = get_real_settlement_info()
