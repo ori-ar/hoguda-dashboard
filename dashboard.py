@@ -1067,29 +1067,77 @@ TEMPLATE = """
   .hm-meta { grid-column: 2 / -1; font-size: 12px; color: var(--lv-fg); font-variant-numeric: tabular-nums; line-height: 1.45; }
   .hm-empty { margin: 10px 0 0; font-size: 15px; font-weight: 600; color: var(--text-primary); line-height: 1.5; text-wrap: balance; }
   .hm-note { margin-top: 10px; font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
-  /* 보통 PC 폭: 카드가 가로로 넓게 펼쳐지므로 한 줄에 모두 표시 */
+  /* 보통 PC 폭(700~1799px): 기종을 가로로 나란히 놓아 카드 높이를 낮춘다.
+     칸마다 [순위·기종·건수 / 막대 / 평소 대비·순위 변화 / 급증 근거] 4줄이고, 줄 높이를 옆 칸과 공유(subgrid)해서
+     한 칸의 기종명이 두 줄이 돼도 막대 높이가 서로 어긋나지 않는다. */
   @media (min-width: 700px) and (max-width: 1799px) {
     .pace-grid-hm { grid-template-columns: 1fr 1fr; }
-    .hm-row { grid-template-columns: 28px minmax(150px, 230px) minmax(120px, 1fr) 64px 120px 52px; grid-template-areas: "rank name bar count vs chg"; column-gap: 14px; padding: 8px 0; }
-    .hm-meta { margin-top: -2px; }
+    .pace-grid-hm .hm-card { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; align-items: center; padding: 14px 20px 12px; }
+    .hm-head { margin-bottom: 0; }
+    .hm-range { margin-top: 0; }
+    .hm-list, .hm-empty, .hm-note { grid-column: 1 / -1; }
+    .hm-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 24px; margin-top: 10px; }
+    .hm-row, .hm-row:first-child { grid-row: span 4; grid-template-rows: subgrid; grid-template-columns: 18px minmax(0, 1fr) auto;
+      grid-template-areas: "rank name count" "bar bar bar" "vs vs chg" "meta meta meta"; column-gap: 6px; row-gap: 0; align-items: end; padding: 0 0 8px; border-top: 0; }
+    .hm-rank { text-align: left; }
+    .hm-rank, .hm-name, .hm-count { font-size: 14px; line-height: 1.35; }
+    .hm-bar { height: 6px; margin: 5px 0 4px; }
+    .hm-vs { display: flex; align-items: center; gap: 6px; height: 18px; }
+    .hm-chg { line-height: 18px; }
+    .hm-name .hm-hot { display: none; }   /* 칸이 좁아 이름이 두 줄로 갈라지므로, 급증 표시는 '평소 대비' 옆에 붙인다 */
+    .hm-row.is-hot .hm-vs::after { content: "급증"; padding: 0 7px; border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 16px; background: var(--lv-bg); color: var(--lv-fg); }
+    .hm-meta { grid-area: meta; align-self: start; margin-top: 2px; }
+    .hm-meta span { display: inline-block; }
+    .hm-empty { margin-top: 8px; }
+    .hm-note { margin-top: 2px; }
+    .hm-empty:not(:empty) + .hm-note { margin-top: 4px; }
+    /* 순위 밖 급증 기종: 모두 6칸 이하면 같은 줄에 이어 붙이고 세로 점선으로 구분, 더 많으면 새 줄로 내려 가로 점선으로 구분 */
+    .hm-row.is-extra-start { position: relative; margin-top: 0; border-top: 0; }
+    .hm-row.is-extra-start::before { content: ""; position: absolute; left: -13px; top: 2px; bottom: 8px; border-left: 1px dashed var(--text-faint2); }
+    .hm-list:has(> :nth-child(7)) .is-extra-start { grid-column-start: 1; }
+    .hm-list:has(> :nth-child(7)) .is-extra-start::before { display: none; }
+    .hm-list:has(> :nth-child(7)) .is-extra-start, .hm-list:has(> :nth-child(7)) .is-extra-start ~ .hm-row { border-top: 1px dashed var(--text-faint2); padding-top: 8px; }
   }
-  /* 아주 넓은 PC 화면: 인기 기종 카드를 오른쪽에 세로로 길게 (상단 카드 맨 위 ~ 판매 속도 점검 끝 높이).
-     카드가 좁은 세로 칸이라 줄은 휴대폰과 같은 두 줄 배치를 그대로 쓴다.
-     section·pace-grid는 배치에서만 빠지고(display: contents) 안의 카드가 바깥 격자에 직접 놓인다.
-     모든 칸은 내용 높이만큼만 차지한다(늘리지 않음) - 마지막 빈 줄(1fr)이 오른쪽 카드가 더 길 때의 남는 높이를 받아서
-     왼쪽 카드들 사이 간격이 벌어지지 않는다. */
+  @media (min-width: 700px) and (max-width: 1199px) {
+    .hm-row.is-extra-start:nth-child(3n+1)::before { display: none; }
+  }
+  @media (min-width: 1200px) and (max-width: 1799px) {
+    .hm-list { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .hm-list:has(> :nth-child(6):last-child) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  }
+  /* 6칸을 한 줄에 놓기엔 좁은 폭: 3칸씩 두 줄 */
+  @media (min-width: 1200px) and (max-width: 1399px) {
+    .hm-list:has(> :nth-child(6):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .hm-list:has(> :nth-child(6):last-child) .is-extra-start:nth-child(3n+1)::before { display: none; }
+  }
+  /* 아주 넓은 PC 화면(1800px 이상): 인기 기종 카드를 오른쪽 세로 칸에 놓고, 카드들의 끝선을 맞춘다.
+     - 오른쪽 끝: 상단 카드들이 왼쪽 칸을 꽉 채워서 마지막 카드의 오른쪽 끝 = 판매 속도 카드의 오른쪽 끝
+     - 아래쪽 끝: 인기 기종 카드의 아래 = 판매 속도 카드의 아래 (짧은 쪽이 늘어난다). 상단 카드 줄과 판매 속도 줄은 같은 높이(1fr씩)
+     section·pace-grid는 배치에서만 빠지고(display: contents) 안의 카드가 바깥 격자에 직접 놓인다. */
   @media (min-width: 1800px) {
     .recent-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) clamp(360px, 20vw, 480px); column-gap: 16px;
-                  grid-template-rows: auto auto auto auto auto 1fr; align-items: start; margin-bottom: 32px; }
-    .recent-top > .cards { grid-column: 1 / 3; grid-row: 1; }
-    .recent-top > .rkh-wrap { grid-column: 1 / 3; grid-row: 2; }
+                  grid-template-rows: 1fr auto auto 1fr auto; margin-bottom: 32px; }
+    .recent-top > .cards { grid-column: 1 / 3; grid-row: 1; flex-wrap: nowrap; margin-bottom: 0; }
+    .recent-top > .cards .card { flex: 1 1 0; min-width: 0; }
+    .recent-top > .cards .card.cancel { flex-grow: 0.7; }
+    .recent-top > .rkh-wrap { grid-column: 1 / 3; grid-row: 2; margin: 16px 0 0; }
     .recent-top > section { display: contents; }
-    .recent-top > section > h2 { grid-column: 1 / 3; grid-row: 3; margin-top: 0; }   /* 격자 안에서는 바깥 여백이 겹쳐 합쳐지지 않으므로, 예전(32px로 합쳐짐)과 같도록 위 여백을 뺀다 */
+    .recent-top > section > h2 { grid-column: 1 / 3; grid-row: 3; margin-top: 28px; }
     .recent-top .pace-grid { display: contents; }
     .recent-top #paceCard { grid-column: 1; grid-row: 4; }
     .recent-top #gapCard { grid-column: 2; grid-row: 4; }
-    .recent-top .pace-foot { grid-column: 1 / 3; grid-row: 5; }
-    .recent-top #hotCard { grid-column: 3; grid-row: 1 / 7; }
+    .recent-top .pace-foot { grid-column: 1 / -1; grid-row: 5; }
+    .recent-top #hotCard { grid-column: 3; grid-row: 1 / 5; display: flex; flex-direction: column; }
+    /* 카드가 늘어나면 남는 높이를 줄마다 고르게 나눈다(줄이 3개 이하면 줄이 지나치게 벌어지므로 그대로 두고 안내문만 아래로) */
+    .recent-top .hm-list:not(:empty) { flex: 1 0 auto; display: flex; flex-direction: column; margin-top: 6px; }
+    .recent-top .hm-row { align-content: center; padding: 6px 0; }
+    .recent-top .hm-list:has(> :nth-child(4)) .hm-row { flex: 1 0 auto; }
+    .recent-top .hm-note { margin-top: auto; padding-top: 8px; }
+    .recent-top .hm-empty:not(:empty) { margin: auto 0; padding: 16px 0; text-align: center; }              /* 순위 보류·동기화 지연 안내: 빈 카드의 가운데 */
+    .recent-top .hm-empty:not(:empty) + .hm-note { margin-top: 0; }
+    /* 순위 변화가 하나도 없을 때(직전 3시간 자료 부족)는 빈칸을 없애 '평소 대비'의 오른쪽 끝을 건수와 맞춘다 */
+    .recent-top .hm-list.no-chg .hm-row { grid-template-columns: 22px minmax(0, 1fr) 96px; grid-template-areas: "rank name count" ". bar vs"; }
+    .recent-top .hm-list.no-chg .hm-chg { display: none; }
   }
   .pace-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12px; }
   .pace-now { font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; line-height: 1.5; }
@@ -2914,10 +2962,22 @@ TEMPLATE = """
         if (r.hot) {
           const meta = document.createElement('div');
           meta.className = 'hm-meta';
-          meta.textContent = '최근 ' + hotWindowMin + '분 ' + r.hot.count + '건, 평소 시간당 약 ' + r.hot.expected + '건(약 ' + Math.round(r.hot.ratio) + '배)';
+          // 두 토막으로 나눠 담아, 칸이 좁으면 쉼표 뒤에서만 줄이 바뀌게 한다
+          const m1 = document.createElement('span');
+          m1.textContent = '최근 ' + hotWindowMin + '분 ' + r.hot.count + '건,';
+          const m2 = document.createElement('span');
+          m2.textContent = '평소 시간당 약 ' + r.hot.expected + '건(약 ' + Math.round(r.hot.ratio) + '배)';
+          meta.append(m1, ' ', m2);
           li.appendChild(meta);
         }
         return li;
+      }
+      // 카드의 안내 문구는 설명일 뿐이라 값이 바뀔 때의 반짝임(setText) 없이 조용히 바꾼다
+      function hotTexts(emptyText, noteText) {
+        [['hotEmpty', emptyText], ['hotNote', noteText]].forEach(pair => {
+          const el = document.getElementById(pair[0]);
+          if (el && el.textContent !== pair[1]) el.textContent = pair[1];
+        });
       }
       function updateHotModels(h) {
         const card = document.getElementById('hotCard');
@@ -2926,19 +2986,17 @@ TEMPLATE = """
         const range = document.getElementById('hotRange');
         list.textContent = '';
         range.textContent = '';
-        setText('hotEmpty', '');
-        setText('hotNote', '');
         if (!h || !h.rank) {
           setCardLevel('hotCard', 'unknown');
           setText('hotBadge', '계산 불가');
-          setText('hotEmpty', '인기 기종을 계산하지 못했어요. 다른 화면은 정상이에요.');
+          hotTexts('인기 기종을 계산하지 못했어요. 다른 화면은 정상이에요.', '');
           return;
         }
         const rk = h.rank;
         if (h.state === 'stale' || rk.state === 'stale') {
           setCardLevel('hotCard', 'stale');
           setText('hotBadge', '동기화 지연');
-          setText('hotEmpty', '마지막 동기화가 늦어져서 판단을 보류했어요.');
+          hotTexts('마지막 동기화가 늦어져서 판단을 보류했어요.', '');
           return;
         }
         const rows = rk.rows || [];
@@ -2969,6 +3027,7 @@ TEMPLATE = """
 
         const shown = rows.concat(extra);
         const maxCount = shown.reduce((m, r) => Math.max(m, r.count), 0);
+        list.classList.toggle('no-chg', !shown.some(r => r.change));   // 순위 변화가 하나도 없으면 그 칸을 접는다(넓은 화면)
         shown.forEach((r, idx) => {
           const li = hotRow(r, maxCount, h.window_min);
           if (rows.length && idx === rows.length) li.classList.add('is-extra-start');   // 순위표 밖에서 따로 붙인 급증 기종의 시작 줄
@@ -2976,12 +3035,13 @@ TEMPLATE = """
         });
 
         const notes = [];
+        let emptyText = '';
         if (rk.state === 'few') {
-          if (!shown.length) setText('hotEmpty', '최근 3시간 기종 주문이 ' + rk.total + '건뿐이라 순위를 매기기엔 적어요.');
+          if (!shown.length) emptyText = '최근 3시간 기종 주문이 ' + rk.total + '건뿐이라 순위를 매기기엔 적어요.';
           notes.push('기종 주문이 ' + rk.min_orders + '건 이상 쌓이면 순위가 표시돼요.' + (shown.length ? ' 그동안은 급증한 기종만 보여드려요.' : ''));
           if (!shown.length) notes.push('오늘 누적 기종별 판매는 판매량 통계 페이지에서 볼 수 있어요.');
         } else if (rk.state === 'flat') {
-          setText('hotEmpty', '같은 기종이 2건 이상 팔린 경우가 없어서 순위를 매기기 어려워요.');
+          emptyText = '같은 기종이 2건 이상 팔린 경우가 없어서 순위를 매기기 어려워요.';
         }
         if (isHot) notes.push('재고가 충분한지 확인해 보세요.');
         if (h.more > 0) notes.push('그 밖에 ' + h.more + '개 기종도 평소보다 늘었어요.');
@@ -2991,7 +3051,7 @@ TEMPLATE = """
           if (rows.some(r => r.change)) notes.push('순위 변화는 직전 3시간(' + rk.prev_start + ' ~ ' + rk.prev_end + ')과 비교했어요.');
           notes.push('같은 주문번호는 1건으로 셉니다.');
         }
-        setText('hotNote', notes.join(' '));
+        hotTexts(emptyText, notes.join(' '));
 
         if (isHot) {
           const names = h.items.map(it => it.model);
