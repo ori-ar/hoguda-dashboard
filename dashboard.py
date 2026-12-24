@@ -1110,6 +1110,22 @@ TEMPLATE = """
     .hm-list:has(> :nth-child(6):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .hm-list:has(> :nth-child(6):last-child) .is-extra-start:nth-child(3n+1)::before { display: none; }
   }
+  @media (min-width: 700px) { .recent-top > .cards .compare-badge { word-break: keep-all; } }   /* 금액이 커서 두 줄이 될 때 '원)'만 떨어지지 않게 */
+  /* 최근 30분 상단 카드(700~1799px): 줄마다 오른쪽 끝까지 채워 아래 판매 속도 카드의 끝선과 맞춘다.
+     1380px 이상은 5장 한 줄, 900px 이상은 3장+2장, 그 아래는 2장씩(방문자 카드가 남는 칸을 채움) */
+  @media (min-width: 700px) and (max-width: 1799px) {
+    .recent-top > .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .recent-top > .cards .card { min-width: 0; }
+    .recent-top > .cards .card.visitor-stats { grid-column: span 2; }
+  }
+  @media (min-width: 900px) and (max-width: 1379px) {
+    .recent-top > .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (min-width: 1380px) and (max-width: 1799px) {
+    .recent-top > .cards { display: flex; flex-wrap: nowrap; }
+    .recent-top > .cards .card { flex: 1 1 0; }
+    .recent-top > .cards .card.cancel { flex-grow: 0.7; }
+  }
   /* 아주 넓은 PC 화면(1800px 이상): 인기 기종 카드를 오른쪽 세로 칸에 놓고, 카드들의 끝선을 맞춘다.
      - 오른쪽 끝: 상단 카드들이 왼쪽 칸을 꽉 채워서 마지막 카드의 오른쪽 끝 = 판매 속도 카드의 오른쪽 끝
      - 아래쪽 끝: 인기 기종 카드의 아래 = 판매 속도 카드의 아래 (짧은 쪽이 늘어난다). 상단 카드 줄과 판매 속도 줄은 같은 높이(1fr씩)
