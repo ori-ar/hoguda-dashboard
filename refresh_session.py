@@ -8,8 +8,12 @@ session_config.json 에 저장한다. visit_url도 자동으로 찾아내므로 
 수동으로 DevTools에서 캡처할 필요 없음 (스토어 홈페이지 주소만 있으면 됨).
 
 competitor_visit_tracker.py(가벼운 requests 버전)는 이 config만 읽어서 동작.
-이 스크립트는 몇 시간~하루 주기로, tracker는 훨씬 자주(예: 매시간) 돌리는
-하이브리드 구조를 위한 것.
+이 스크립트는 작업 스케줄러(RefreshSession)가 1시간마다 돌리고, 수집이 실패했을 때는
+competitor_visit_tracker.py가 직접 한 번 더 부른다(자동 복구).
+
+- 새 접속 정보를 못 얻으면 기존 session_config.json을 그대로 둔다(아직 쓸 수 있는 정보를 지우지 않기 위함).
+- 같은 크롬 프로필을 두 곳에서 동시에 열 수 없으므로, session_refresh.lock으로 한 번에 하나만 실행한다.
+- 종료 코드: 0 새 정보 저장, 1 실패(기존 정보 유지), 3 다른 쪽에서 이미 갱신 중
 
 사전 준비:
   pip install nodriver
@@ -24,6 +28,9 @@ competitor_visit_tracker.py(가벼운 requests 버전)는 이 config만 읽어�
 
 import asyncio
 import json
+import os
+import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -34,7 +41,12 @@ from nodriver import cdp
 USER_DATA_DIR = r"C:\projects\naver-commerce-dashboard\nodriver-work-profile"
 HEADLESS = False  # 최초 로그인 시 반드시 False. 로그인 완료 후엔 True로 바꿔도 됨
 
-CONFIG_PATH = Path("session_config.json")
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = BASE_DIR / "session_config.json"
+LOCK_PATH = BASE_DIR / "session_refresh.lock"
+LOCK_STALE_SEC = 180      # 이보다 오래된 잠금은 비정상 종료로 남은 것으로 보고 무시
+REFRESH_TIMEOUT_SEC = 60  # 브라우저가 멈춰도 여기서 끊고 크롬을 정리함
+EXIT_OK, EXIT_FAILED, EXIT_BUSY = 0, 1, 3
 
 # 스토어 홈페이지 주소만 넣으면 됨 (visit_url은 자동으로 찾아냄)
 STORE_HOMEPAGES = {
@@ -100,33 +112,99 @@ def force_kill_leftover_chrome():
         print(f"잔여 크롬 프로세스 {killed}개 강제 종료")
 
 
+def acquire_lock():
+    """한 번에 하나만 실행되게 잠금 파일을 만든다. 이미 갱신 중이면 False."""
+    for _ in range(2):
+        try:
+            fd = os.open(str(LOCK_PATH), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, str(os.getpid()).encode("ascii"))
+            os.close(fd)
+            return True
+        except FileExistsError:
+            try:
+                if time.time() - LOCK_PATH.stat().st_mtime < LOCK_STALE_SEC:
+                    return False
+                LOCK_PATH.unlink()
+            except FileNotFoundError:
+                pass  # 그사이 상대가 끝냄 - 다시 시도
+    return False
+
+
+def release_lock():
+    try:
+        LOCK_PATH.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def save_config(cookies, stores):
+    """임시 파일에 다 쓴 뒤 바꿔치기 - 수집기가 쓰다 만 파일을 읽는 일이 없게 함."""
+    config = {
+        "captured_at": datetime.now().isoformat(timespec="seconds"),
+        "cookies": cookies,
+        "stores": stores,
+    }
+    tmp = CONFIG_PATH.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    for attempt in range(10):
+        try:
+            os.replace(tmp, CONFIG_PATH)
+            break
+        except PermissionError:      # 윈도우: 마침 수집기가 파일을 읽는 중이면 잠깐 뒤 다시
+            if attempt == 9:
+                raise
+            time.sleep(0.3)
+    print(f"저장 완료: {CONFIG_PATH}")
+
+
+def previous_stores():
+    try:
+        return json.loads(CONFIG_PATH.read_text(encoding="utf-8")).get("stores") or {}
+    except (OSError, ValueError):
+        return {}
+
+
 async def refresh():
+    """새 접속 정보를 하나라도 얻어 저장했으면 True."""
+    force_kill_leftover_chrome()  # 지난번에 비정상 종료된 크롬이 프로필을 잡고 있으면 새로 못 열림
     browser = await uc.start(headless=HEADLESS, user_data_dir=USER_DATA_DIR)
     try:
         tab = browser.main_tab
-        stores = {}
+        captured = {}
         for name, homepage in STORE_HOMEPAGES.items():
             result = await capture_store(tab, name, homepage)
             if result:
-                stores[name] = result
+                captured[name] = result
             await asyncio.sleep(2)
 
-        cookies = await get_all_cookies(tab)
+        if not captured:
+            print("새 접속 정보를 얻지 못해 기존 session_config.json을 그대로 둡니다.")
+            return False
 
-        config = {
-            "captured_at": datetime.now().isoformat(timespec="seconds"),
-            "cookies": cookies,
-            "stores": stores,
-        }
-        CONFIG_PATH.write_text(
-            json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        print(f"저장 완료: {CONFIG_PATH.resolve()}")
+        cookies = await get_all_cookies(tab)
+        old = previous_stores()
+        stores = {n: captured.get(n) or old.get(n) for n in STORE_HOMEPAGES}
+        save_config(cookies, {n: v for n, v in stores.items() if v})
+        return True
     finally:
         browser.stop()
         await asyncio.sleep(1.5)  # stop()이 처리될 시간을 살짝 줌
         force_kill_leftover_chrome()
 
 
+def main():
+    if not acquire_lock():
+        print("다른 쪽에서 이미 접속 정보를 갱신하고 있습니다.")
+        return EXIT_BUSY
+    try:
+        ok = uc.loop().run_until_complete(asyncio.wait_for(refresh(), REFRESH_TIMEOUT_SEC))
+        return EXIT_OK if ok else EXIT_FAILED
+    except asyncio.TimeoutError:
+        print(f"{REFRESH_TIMEOUT_SEC}초 안에 끝나지 않아 중단했습니다.")
+        return EXIT_FAILED
+    finally:
+        release_lock()
+
+
 if __name__ == "__main__":
-    uc.loop().run_until_complete(refresh())
+    sys.exit(main())
